@@ -30,13 +30,13 @@ uncle kontratları `$ERKIN_HOME/contracts/<ad>.erkin`'de, kütüphaneyi `$ERKIN_
 arar; `ERKIN_HOME` yoksa `~/.erkin` kullanılır. Bu depo o düzende olduğu için bir klon yeter:
 
 ```bash
-git clone git@github.com:mukanerkin/erkin-contracts.git ~/.erkin
+git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin
 ```
 
 Başka bir yere klonlamak için `ERKIN_HOME`'u klonun yoluna ayarlayın:
 
 ```bash
-git clone git@github.com:mukanerkin/erkin-contracts.git /yol/erkin-contracts
+git clone https://github.com/mukanerkin/erkin-contracts.git /yol/erkin-contracts
 export ERKIN_HOME=/yol/erkin-contracts
 ```
 
