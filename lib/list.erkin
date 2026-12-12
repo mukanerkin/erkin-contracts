@@ -1,0 +1,86 @@
+@sys
+use mem, io, text
+
+// list — 8 baytlık öğelerin büyüyen dizisi (sayılar ya da işaretçiler, `as u64` ile).
+// Gereken kontratlar: types, while, for. Bellek `mem` modülünden (`mem_alloc`, `mem_grow`).
+//
+// Sınır dışı indeks ve boş listeden `list_pop` sessiz geçmez: fonksiyon adını ve indeksi
+// stderr'e yazıp programı 134 ile durdurur. Büyüme ikiye katlayarak; eski yer bellek modeline
+// bırakılır (`mem_grow`), `mem_free` çağrılmaz.
+
+pub struct List {
+    p: *u64,
+    n: u64,
+    cap: u64
+}
+
+// İlk sığa (öğe).
+const LIST_ILK = 8
+
+// Boş liste.
+pub fn list_new() -> *List {
+    let l: *List = mem_alloc(24) as *List
+    l.p = mem_alloc(LIST_ILK * 8) as *u64
+    l.n = 0
+    l.cap = LIST_ILK
+    return l
+}
+
+// `ad: indeks i sınır dışı (uzunluk n)` yazar ve 134 ile durur.
+fn list_sinir(ad: *u8, i: u64, n: u64) -> u64 {
+    let b: [u8; 21]
+    eprint(ad)
+    eprint(": indeks ")
+    u64_to_dec(i, &b)
+    eprint(&b)
+    eprint(" sınır dışı (uzunluk ")
+    u64_to_dec(n, &b)
+    eprint(&b)
+    eprint(")\n")
+    syscall(231, 134)
+    return 0
+}
+
+// Sona ekler. Yeni uzunluğu döner.
+pub fn list_push(l: *List, v: u64) -> u64 {
+    if l.n == l.cap {
+        let yeni: u64 = l.cap * 2
+        l.p = mem_grow(l.p as *u8, l.cap * 8, yeni * 8) as *u64
+        l.cap = yeni
+    }
+    l.p[l.n] = v
+    l.n = l.n + 1
+    return l.n
+}
+
+// `i`. öğe; `i >= list_len` ise durur.
+pub fn list_get(l: *List, i: u64) -> u64 {
+    if i >= l.n {
+        list_sinir("list_get", i, l.n)
+    }
+    return l.p[i]
+}
+
+// `i`. öğeyi `v` yapar; `i >= list_len` ise durur. 0 döner.
+pub fn list_set(l: *List, i: u64, v: u64) -> u64 {
+    if i >= l.n {
+        list_sinir("list_set", i, l.n)
+    }
+    l.p[i] = v
+    return 0
+}
+
+// Öğe sayısı.
+pub fn list_len(l: *List) -> u64 {
+    return l.n
+}
+
+// Son öğeyi çıkarıp döner; liste boşsa durur.
+pub fn list_pop(l: *List) -> u64 {
+    if l.n == 0 {
+        eprint("list_pop: liste boş\n")
+        syscall(231, 134)
+    }
+    l.n = l.n - 1
+    return l.p[l.n]
+}

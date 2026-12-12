@@ -1,0 +1,77 @@
+@sys
+use mem, text
+
+// buf — büyüyen bayt/metin tamponu.
+// Gereken kontratlar: types, while, for. Bellek `mem` modülünden (`mem_alloc`, `mem_grow`):
+// projede bir bellek modeli seçili olmalı (`profile = web` ya da `contracts = [region]`).
+//
+// İçerik her zaman NUL ile biter: `buf_text` doğrudan `print`'e verilebilir. Tampon ikiye
+// katlayarak büyür; büyümede eski yer bellek modeline bırakılır (`mem_grow`), `mem_free`
+// çağrılmaz. `buf_text`'in döndüğü adres bir sonraki büyümeye kadar geçerlidir.
+
+pub struct Buf {
+    p: *u8,
+    n: u64,
+    cap: u64
+}
+
+// İlk sığa (NUL dahil). Küçük metinler büyümeden sığar.
+const BUF_ILK = 16
+
+// Boş tampon ("" metni).
+pub fn buf_new() -> *Buf {
+    let b: *Buf = mem_alloc(24) as *Buf
+    b.p = mem_alloc(BUF_ILK)
+    b.n = 0
+    b.cap = BUF_ILK
+    return b
+}
+
+// `n + 1` bayta (NUL dahil) yer açar: sığa yetene dek ikiye katlar.
+fn buf_reserve(b: *Buf, n: u64) -> u64 {
+    if n + 1 <= b.cap {
+        return 0
+    }
+    let yeni: u64 = b.cap * 2
+    while yeni < n + 1 {
+        yeni = yeni * 2
+    }
+    b.p = mem_grow(b.p, b.cap, yeni)
+    b.cap = yeni
+    return 0
+}
+
+// `p`'nin ilk `n` baytını sona ekler (içinde NUL olabilir). Yeni uzunluğu döner.
+pub fn buf_append(b: *Buf, p: *u8, n: u64) -> u64 {
+    buf_reserve(b, b.n + n)
+    mem_copy(b.p + b.n, p, n)
+    b.n = b.n + n
+    b.p[b.n] = 0
+    return b.n
+}
+
+// Bir bayt ekler. Yeni uzunluğu döner.
+pub fn buf_push(b: *Buf, c: u8) -> u64 {
+    buf_reserve(b, b.n + 1)
+    b.p[b.n] = c
+    b.n = b.n + 1
+    b.p[b.n] = 0
+    return b.n
+}
+
+// Bayt sayısı (NUL hariç).
+pub fn buf_len(b: *Buf) -> u64 {
+    return b.n
+}
+
+// NUL ile biten içerik.
+pub fn buf_text(b: *Buf) -> *u8 {
+    return b.p
+}
+
+// İçeriği boşaltır; sığa korunur. 0 döner.
+pub fn buf_clear(b: *Buf) -> u64 {
+    b.n = 0
+    b.p[0] = 0
+    return 0
+}

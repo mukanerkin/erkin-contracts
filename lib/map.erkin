@@ -1,0 +1,363 @@
+@sys
+use mem, io, text
+
+// map — metin ya da sayı anahtarlı sözlük; ekleme sırasıyla gezinilir.
+// Gereken kontratlar: types, while, for. Bellek `mem` modülünden (`mem_alloc`, `mem_grow`).
+//
+// Yerleşim: girişler ekleme sırasıyla bir dizide (`ents`), arama açık adreslemeli ayrı bir
+// yuva tablosunda (`idx`, doğrusal yoklama). Yuva 0 boş, 1 mezar taşı (silinmiş), başka değer
+// giriş indeksi + 2. Silinen giriş dizide delik olarak kalır; `map_key_at` ya da tablo
+// yenilenirken girişler sırası korunarak sıkıştırılır ve tablo mezarsız yeniden kurulur.
+//
+// Özet SipHash-1-3 (Aumasson & Bernstein 2012). Anahtar ilk `map_new`'de `getrandom`'dan
+// alınır ve her sözlüğe kopyalanır: saldırgan anahtarları önceden çakıştıramaz (web sunucusu
+// HTTP başlıklarını, form alanlarını bu sözlükle tutar). `getrandom` başarısızsa program
+// adıyla 134 ile durur; sabit anahtara sessizce düşmez.
+//
+// Metin anahtarı kopyalanır (çağıranın tamponu sonra değişebilir). Sayı anahtarları
+// (`map_*_u64`) metin anahtarlarından ayrıdır: sayı 0 ile metin "0" iki ayrı anahtardır.
+
+pub struct Map {
+    ents: *MapEnt,
+    n_ent: u64,
+    cap_ent: u64,
+    live: u64,
+    idx: *u64,
+    nslot: u64,
+    used: u64,
+    k0: u64,
+    k1: u64
+}
+
+// Giriş: `kind` MAP_SILINDI / MAP_METIN / MAP_SAYI; `key` metinde kopyanın adresi, sayıda
+// sayının kendisi; `hash` SipHash özeti (yeniden kurarken bir daha hesaplanmaz).
+struct MapEnt {
+    kind: u64,
+    key: u64,
+    hash: u64,
+    val: u64
+}
+
+const MAP_BOYUT = 72
+const ENT_BOYUT = 32
+const MAP_SILINDI = 0
+const MAP_METIN = 1
+const MAP_SAYI = 2
+
+// Süreç anahtarı; `sip_hazir` 1 olunca geçerli.
+static sip_k0: u64
+static sip_k1: u64
+static sip_hazir: u64
+
+// YALNIZ TESTLER İÇİN: SipHash anahtarını sabitler, böylece çakışma düzeni her koşuda aynı
+// olur. Bundan sonra oluşturulan sözlükler bu anahtarı kullanır; daha önce oluşturulanlar
+// kendi anahtarını korur. Üretim kodunda çağrılmaz: sabit anahtar, sözlüğü çakışma
+// saldırısına açar. 0 döner.
+pub fn map_seed_for_test(k0: u64, k1: u64) -> u64 {
+    sip_k0 = k0
+    sip_k1 = k1
+    sip_hazir = 1
+    return 0
+}
+
+// Anahtar yoksa `getrandom`'dan 16 bayt alır.
+fn map_tohum() -> u64 {
+    if sip_hazir {
+        return 0
+    }
+    let t: [u64; 2]
+    if syscall(318, &t, 16, 0) != 16 {
+        eprint("map: getrandom başarısız; sözlük anahtarı alınamadı\n")
+        syscall(231, 134)
+    }
+    sip_k0 = t[0]
+    sip_k1 = t[1]
+    sip_hazir = 1
+    return 0
+}
+
+// SipHash-1-3: `p`'nin ilk `n` baytının 128 bitlik (`k0`, `k1`) anahtarlı 64 bitlik özeti.
+// Her 8 baytlık küçük sonlu sözcük için 1 tur, sonunda 3 tur. Son sözcük kalan baytlar ve en
+// üst baytta `n mod 256`'dır. Sözlük dışında da kullanılabilir.
+pub fn siphash13(k0: u64, k1: u64, p: *u8, n: u64) -> u64 {
+    let v0: u64 = k0 ^ 0x736f6d6570736575
+    let v1: u64 = k1 ^ 0x646f72616e646f6d
+    let v2: u64 = k0 ^ 0x6c7967656e657261
+    let v3: u64 = k1 ^ 0x7465646279746573
+    let tam: u64 = n - (n & 7)
+    let i: u64 = 0
+    let son: u64 = 0
+    let m: u64 = 0
+    while son == 0 {
+        if i < tam {
+            m = load64(p + i)
+            i = i + 8
+        } else {
+            m = (n & 0xff) << 56
+            for j in 0..(n & 7) {
+                m = m | ((p[tam + j] as u64) << (8 * j))
+            }
+            son = 1
+        }
+        v3 = v3 ^ m
+        // SipRound (c = 1)
+        v0 = v0 + v1
+        v1 = (v1 << 13) | (v1 >> 51)
+        v1 = v1 ^ v0
+        v0 = (v0 << 32) | (v0 >> 32)
+        v2 = v2 + v3
+        v3 = (v3 << 16) | (v3 >> 48)
+        v3 = v3 ^ v2
+        v0 = v0 + v3
+        v3 = (v3 << 21) | (v3 >> 43)
+        v3 = v3 ^ v0
+        v2 = v2 + v1
+        v1 = (v1 << 17) | (v1 >> 47)
+        v1 = v1 ^ v2
+        v2 = (v2 << 32) | (v2 >> 32)
+        v0 = v0 ^ m
+    }
+    v2 = v2 ^ 0xff
+    for r in 0..3 {
+        // SipRound (d = 3)
+        v0 = v0 + v1
+        v1 = (v1 << 13) | (v1 >> 51)
+        v1 = v1 ^ v0
+        v0 = (v0 << 32) | (v0 >> 32)
+        v2 = v2 + v3
+        v3 = (v3 << 16) | (v3 >> 48)
+        v3 = v3 ^ v2
+        v0 = v0 + v3
+        v3 = (v3 << 21) | (v3 >> 43)
+        v3 = v3 ^ v0
+        v2 = v2 + v1
+        v1 = (v1 << 17) | (v1 >> 47)
+        v1 = v1 ^ v2
+        v2 = (v2 << 32) | (v2 >> 32)
+    }
+    return v0 ^ v1 ^ v2 ^ v3
+}
+
+fn map_ozet_metin(m: *Map, k: *u8) -> u64 {
+    return siphash13(m.k0, m.k1, k, str_len(k))
+}
+
+// Sayı anahtarı 8 küçük sonlu baytıyla özetlenir.
+fn map_ozet_sayi(m: *Map, k: u64) -> u64 {
+    let t: u64 = k
+    return siphash13(m.k0, m.k1, &t as *u8, 8)
+}
+
+// Boş sözlük.
+pub fn map_new() -> *Map {
+    map_tohum()
+    let m: *Map = mem_alloc(MAP_BOYUT) as *Map
+    m.cap_ent = 8
+    m.ents = mem_alloc(8 * ENT_BOYUT) as *MapEnt
+    m.n_ent = 0
+    m.live = 0
+    m.nslot = 16
+    m.idx = mem_alloc(16 * 8) as *u64
+    m.used = 0
+    m.k0 = sip_k0
+    m.k1 = sip_k1
+    return m
+}
+
+fn map_esit(e: *MapEnt, kind: u64, key: u64, h: u64) -> u64 {
+    if e.kind != kind || e.hash != h {
+        return 0
+    }
+    if kind == MAP_SAYI {
+        return e.key == key
+    }
+    return str_eq(e.key as *u8, key as *u8)
+}
+
+// Anahtarın yuvası; yoksa `m.nslot`. Tabloda her zaman boş yuva vardır (doluluk ≤ 3/4),
+// yoklama biter.
+fn map_bul(m: *Map, kind: u64, key: u64, h: u64) -> u64 {
+    let mask: u64 = m.nslot - 1
+    let i: u64 = h & mask
+    let s: u64 = m.idx[i]
+    while s != 0 {
+        if s != 1 {
+            if map_esit(&m.ents[s - 2], kind, key, h) {
+                return i
+            }
+        }
+        i = (i + 1) & mask
+        s = m.idx[i]
+    }
+    return m.nslot
+}
+
+// `e`. girişi ilk boş ya da mezar yuvaya yerleştirir (anahtarın tabloda olmadığı bilinir).
+fn map_yerlestir(m: *Map, h: u64, e: u64) -> u64 {
+    let mask: u64 = m.nslot - 1
+    let i: u64 = h & mask
+    while m.idx[i] > 1 {
+        i = (i + 1) & mask
+    }
+    if m.idx[i] == 0 {
+        m.used = m.used + 1
+    }
+    m.idx[i] = e + 2
+    return 0
+}
+
+// Girişleri sırası korunarak sıkıştırır (silinenler çıkar), yuva tablosunu gerekirse büyütür
+// (canlı + 1 en çok yarıyı doldursun) ve mezarsız yeniden kurar.
+fn map_yeniden(m: *Map) -> u64 {
+    let j: u64 = 0
+    for i in 0..m.n_ent {
+        if m.ents[i].kind != MAP_SILINDI {
+            if j != i {
+                m.ents[j].kind = m.ents[i].kind
+                m.ents[j].key = m.ents[i].key
+                m.ents[j].hash = m.ents[i].hash
+                m.ents[j].val = m.ents[i].val
+            }
+            j = j + 1
+        }
+    }
+    m.n_ent = j
+    let yeni: u64 = m.nslot
+    while (m.live + 1) * 2 > yeni {
+        yeni = yeni * 2
+    }
+    if yeni != m.nslot {
+        m.idx = mem_grow(m.idx as *u8, m.nslot * 8, yeni * 8) as *u64
+        m.nslot = yeni
+    }
+    mem_set(m.idx as *u8, 0, m.nslot * 8)
+    m.used = 0
+    for i in 0..m.n_ent {
+        map_yerlestir(m, m.ents[i].hash, i)
+    }
+    return 0
+}
+
+// Ortak ekleme: anahtar varsa değeri yazar (0), yoksa sona ekler (1).
+fn map_koy(m: *Map, kind: u64, key: u64, h: u64, v: u64) -> u64 {
+    let s: u64 = map_bul(m, kind, key, h)
+    if s != m.nslot {
+        m.ents[m.idx[s] - 2].val = v
+        return 0
+    }
+    if m.n_ent == m.cap_ent {
+        // Delikler dörtte birden çoksa sıkıştırmak yeter; değilse dizi ikiye katlanır.
+        if (m.n_ent - m.live) * 4 >= m.n_ent {
+            map_yeniden(m)
+        }
+        if m.n_ent == m.cap_ent {
+            let yeni: u64 = m.cap_ent * 2
+            m.ents = mem_grow(m.ents as *u8, m.cap_ent * ENT_BOYUT, yeni * ENT_BOYUT) as *MapEnt
+            m.cap_ent = yeni
+        }
+    }
+    if (m.used + 1) * 4 > m.nslot * 3 {
+        map_yeniden(m)
+    }
+    let k: u64 = key
+    if kind == MAP_METIN {
+        let n: u64 = str_len(key as *u8)
+        let c: *u8 = mem_alloc(n + 1)
+        mem_copy(c, key as *u8, n + 1)
+        k = c as u64
+    }
+    let e: u64 = m.n_ent
+    m.ents[e].kind = kind
+    m.ents[e].key = k
+    m.ents[e].hash = h
+    m.ents[e].val = v
+    m.n_ent = e + 1
+    m.live = m.live + 1
+    map_yerlestir(m, h, e)
+    return 1
+}
+
+fn map_al(m: *Map, kind: u64, key: u64, h: u64) -> u64 {
+    let s: u64 = map_bul(m, kind, key, h)
+    if s == m.nslot {
+        return 0
+    }
+    return m.ents[m.idx[s] - 2].val
+}
+
+fn map_var(m: *Map, kind: u64, key: u64, h: u64) -> u64 {
+    return map_bul(m, kind, key, h) != m.nslot
+}
+
+fn map_sil(m: *Map, kind: u64, key: u64, h: u64) -> u64 {
+    let s: u64 = map_bul(m, kind, key, h)
+    if s == m.nslot {
+        return 0
+    }
+    m.ents[m.idx[s] - 2].kind = MAP_SILINDI
+    m.idx[s] = 1
+    m.live = m.live - 1
+    return 1
+}
+
+// `k` anahtarına `v` yazar. Yeni anahtarsa 1, üzerine yazdıysa 0 döner (sıra değişmez).
+pub fn map_set(m: *Map, k: *u8, v: u64) -> u64 {
+    return map_koy(m, MAP_METIN, k as u64, map_ozet_metin(m, k), v)
+}
+
+// Değer; anahtar yoksa 0 (0 değerini yokluktan ayırmak için `map_has`).
+pub fn map_get(m: *Map, k: *u8) -> u64 {
+    return map_al(m, MAP_METIN, k as u64, map_ozet_metin(m, k))
+}
+
+// Anahtar varsa 1.
+pub fn map_has(m: *Map, k: *u8) -> u64 {
+    return map_var(m, MAP_METIN, k as u64, map_ozet_metin(m, k))
+}
+
+// Anahtarı siler; vardıysa 1, yoksa 0.
+pub fn map_del(m: *Map, k: *u8) -> u64 {
+    return map_sil(m, MAP_METIN, k as u64, map_ozet_metin(m, k))
+}
+
+// Canlı anahtar sayısı.
+pub fn map_len(m: *Map) -> u64 {
+    return m.live
+}
+
+// Ekleme sırasında `i`. canlı anahtar (silinenler atlanır). Metin anahtarında kopyanın adresi,
+// sayı anahtarında sayının kendisi (`as u64` ile okunur). `i >= map_len` ise adıyla 134 ile durur.
+pub fn map_key_at(m: *Map, i: u64) -> *u8 {
+    if i >= m.live {
+        let b: [u8; 21]
+        eprint("map_key_at: indeks ")
+        u64_to_dec(i, &b)
+        eprint(&b)
+        eprint(" sınır dışı (uzunluk ")
+        u64_to_dec(m.live, &b)
+        eprint(&b)
+        eprint(")\n")
+        syscall(231, 134)
+    }
+    if m.n_ent != m.live {
+        map_yeniden(m)
+    }
+    return m.ents[i].key as *u8
+}
+
+// Sayı anahtarlı karşılıkları.
+pub fn map_set_u64(m: *Map, k: u64, v: u64) -> u64 {
+    return map_koy(m, MAP_SAYI, k, map_ozet_sayi(m, k), v)
+}
+
+pub fn map_get_u64(m: *Map, k: u64) -> u64 {
+    return map_al(m, MAP_SAYI, k, map_ozet_sayi(m, k))
+}
+
+pub fn map_has_u64(m: *Map, k: u64) -> u64 {
+    return map_var(m, MAP_SAYI, k, map_ozet_sayi(m, k))
+}
+
+pub fn map_del_u64(m: *Map, k: u64) -> u64 {
+    return map_sil(m, MAP_SAYI, k, map_ozet_sayi(m, k))
+}

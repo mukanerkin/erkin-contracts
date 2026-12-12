@@ -27,7 +27,7 @@ literal ile aynı ikiliyi ürettiği için kütüphaneyi kullanan projelerin iki
 **Ortak kurallar.** Dizeler NUL ile biten bayt dizileridir (`*u8`); uzunluklar bayt sayısıdır
 (`"ü"` iki bayt). Tampona yazan fonksiyonlar sonuna NUL koyar ve NUL hariç uzunluğu döner;
 tamponun büyüklüğü çağıranın işidir (aşağıdaki alt sınırlar). Ad alanı olmadığı için adlar
-öneklidir (`str_`, `mem_`, `line_`, `arg_`, `rng_`).
+öneklidir (`str_`, `mem_`, `line_`, `arg_`, `rng_`, `buf_`, `list_`, `map_`).
 
 ## `text` — dizeler, bellek, sayı ↔ metin
 
@@ -97,6 +97,81 @@ Kriptografik değildir.
 |---|---|
 | `now_ns() -> u64` | CLOCK_MONOTONIC, nanosaniye (yalnız farkları anlamlı) |
 | `wall_secs() -> u64` | CLOCK_REALTIME, Unix saniyesi |
+
+## Kaplar — `buf`, `list`, `map` (B2)
+
+Büyüyen veri yapıları. Bellekle yalnız `mem` modülünün `mem_alloc` (sıfırlı, 8 hizalı) ve
+`mem_grow` (yeni yer + kopya) fonksiyonları üzerinden konuşurlar; hangi bellek modelinin
+(`region` bölgeleri ya da elle ayırma) çalıştığını bilmezler ve `mem_free` çağırmazlar: büyümede
+eski yeri bırakmak bellek modelinin işidir. Bu yüzden kapları kullanan projede bir bellek modeli
+seçili olmalı (`profile = web` ya da `contracts = [region]`). Projede `src/mem.erkin` varsa o
+kullanılır (dizinli `use` kuralı; testler sahte ayırıcıyı böyle verir). Generic yoktur: öğeler
+ve değerler 8 baytlıktır (`u64`; işaretçiler `as u64` ile).
+
+Sessizlik yasağı: sınır dışı indeks, boş listeden `list_pop` ve alınamayan `getrandom`
+anahtarı fonksiyon adını stderr'e yazar ve programı **134** ile durdurur (iki hedefte aynı).
+
+### `buf` — bayt/metin tamponu (`use buf`)
+
+| Fonksiyon | Anlamı |
+|---|---|
+| `struct Buf` | tampon; alanları tampona özel |
+| `buf_new() -> *Buf` | boş tampon |
+| `buf_append(b: *Buf, p: *u8, n: u64) -> u64` | `p`'nin ilk `n` baytını ekler; yeni uzunluk |
+| `buf_push(b: *Buf, c: u8) -> u64` | bir bayt ekler; yeni uzunluk |
+| `buf_len(b: *Buf) -> u64` | bayt sayısı (NUL hariç) |
+| `buf_text(b: *Buf) -> *u8` | NUL'lu içerik; bir sonraki büyümeye kadar geçerli |
+| `buf_clear(b: *Buf) -> u64` | boşaltır, sığa kalır; 0 |
+
+İkiye katlayarak büyür (ilk sığa 16 bayt).
+
+### `list` — 8 baytlık öğeler (`use list`)
+
+| Fonksiyon | Anlamı |
+|---|---|
+| `struct List` | liste; alanları listeye özel |
+| `list_new() -> *List` | boş liste |
+| `list_push(l: *List, v: u64) -> u64` | sona ekler; yeni uzunluk |
+| `list_get(l: *List, i: u64) -> u64` | `i`. öğe; `i >= list_len` → `list_get: indeks i sınır dışı (uzunluk n)`, 134 |
+| `list_set(l: *List, i: u64, v: u64) -> u64` | `i`. öğeyi yazar; 0; sınır dışı → `list_set: …`, 134 |
+| `list_len(l: *List) -> u64` | öğe sayısı |
+| `list_pop(l: *List) -> u64` | son öğeyi çıkarıp döner; boşsa `list_pop: liste boş`, 134 |
+
+### `map` — sözlük (`use map`)
+
+Anahtar NUL'lu metindir (kopyalanır) ya da `map_*_u64` ile sayıdır; sayı 0 ile metin `"0"` ayrı
+anahtarlardır. Gezinme **ekleme sırasıyla**dır; üzerine yazma sırayı değiştirmez, silinip yeniden
+eklenen anahtar sona gider. Açık adresleme (doğrusal yoklama, mezar taşlı silme); özet
+**SipHash-1-3**, anahtarı ilk `map_new`'de `getrandom`'dan alınır ve sözlüğe kopyalanır. Bu,
+saldırganın seçtiği anahtarlarla (HTTP başlıkları, form alanları) çakışma saldırısını önler.
+
+| Fonksiyon | Anlamı |
+|---|---|
+| `struct Map` | sözlük; alanları sözlüğe özel |
+| `map_new() -> *Map` | boş sözlük |
+| `map_set(m: *Map, k: *u8, v: u64) -> u64` | yazar; yeni anahtarsa 1, üzerine yazdıysa 0 |
+| `map_get(m: *Map, k: *u8) -> u64` | değer; yoksa 0 |
+| `map_has(m: *Map, k: *u8) -> u64` | varsa 1 |
+| `map_del(m: *Map, k: *u8) -> u64` | siler; vardıysa 1 |
+| `map_len(m: *Map) -> u64` | canlı anahtar sayısı |
+| `map_key_at(m: *Map, i: u64) -> *u8` | ekleme sırasında `i`. canlı anahtar; sayı anahtarında sayının kendisi (`as u64`); `i >= map_len` → `map_key_at: …`, 134 |
+| `map_set_u64`, `map_get_u64`, `map_has_u64`, `map_del_u64` | aynıları, anahtar `u64` |
+| `siphash13(k0: u64, k1: u64, p: *u8, n: u64) -> u64` | ilk `n` baytın SipHash-1-3 özeti |
+| `map_seed_for_test(k0: u64, k1: u64) -> u64` | **yalnız testler için**: sonraki sözlüklerin anahtarını sabitler; üretimde çağrılmaz (sözlüğü çakışma saldırısına açar) |
+
+Gezinme örneği:
+
+```
+let m: *Map = map_new()
+map_set(m, "elma", 5)
+map_set(m, "armut", 7)
+for i in 0..map_len(m) {
+    print(map_key_at(m, i))
+    newline()
+}
+```
+
+Testler: erkin-lang deposunda `crates/uncle/tests/b2_kaplar.rs`.
 
 ## Örnek
 
