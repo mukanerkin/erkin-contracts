@@ -1,0 +1,261 @@
+@sys
+use text
+
+// mem — the memory models behind `region` and `alloc`.
+// Required contracts: types, while (config.erkin: `contracts = [region, types, while, for]` or
+// `profile = web`). Every function is also reachable by hand with `use mem`.
+//
+// Two allocators share one entry point, `mem_alloc`:
+//   * regions   — `mem_region_open` / `mem_region_close` form a stack. Memory is bumped out of
+//                 `mmap`ed chunks and given back as a whole when the region closes (`munmap`).
+//                 `mem_alloc` takes from the innermost open region.
+//   * manual    — with no region open, `mem_alloc` / `mem_free` use size-class free lists (blocks of
+//                 32 B … 64 KiB) carved from `mmap`ed arenas; bigger blocks are `mmap`ed alone.
+//                 This is enabled by the `alloc` contract (it flips `mem_manual_on`). In a project
+//                 that has only `region`, allocating outside a region is an error.
+//
+// Memory returned is zeroed and 8-byte aligned. Misuse (double free, freeing region memory, closing a
+// region that is not the innermost, allocating with no model) writes a message to stderr and
+// stops the program with exit code 134, the same on every target. A freed *big* block is `munmap`ed,
+// so a double free of one is not named: it is an invalid memory access instead.
+//
+// Every block carries a 16-byte header: [capacity, state]. The state tells live, freed and region
+// blocks apart.
+
+const HDR = 16
+const CHUNK = 65536
+const ARENA = 1048576
+const MAX_TOTAL = 65536
+const REG_MAX = 64
+const ST_LIVE = 0x4C495645
+const ST_FREE = 0x46524545
+const ST_REGION = 0x5245474E
+
+// State block (zeroed at start):
+//   [0]  region depth            [8]  arena bump pointer      [16] arena end
+//   [24] free list heads, 12 classes (class c holds blocks of 32 << c bytes)
+//   [128] first chunk of each open region (REG_MAX words)
+//   [128 + 8 * REG_MAX] current (last) chunk of each open region
+static mem_state[1152]
+
+const OFF_DEPTH = 0
+const OFF_ARENA = 8
+const OFF_ARENA_END = 16
+const OFF_FREE = 24
+const OFF_FIRST = 128
+const OFF_CUR = 640
+
+// The state block's address.
+fn mem_st() -> u64 {
+    return mem_state as u64
+}
+
+// 0 unless the `alloc` contract rewrote the `return 0` below to `return 1`: the manual model exists.
+pub fn mem_manual_on() -> u64 {
+    return 0
+}
+
+fn mem_die(msg: *u8) -> u64 {
+    syscall(1, 2, msg, str_len(msg))
+    syscall(231, 134)
+    return 0
+}
+
+// A fresh zeroed mapping of `n` bytes (a multiple of the page size).
+fn mem_map(n: u64) -> u64 {
+    let r: i64 = syscall(9, 0, n, 3, 34, ~0, 0)
+    if r < 0 {
+        mem_die("mem: out of memory (mmap failed)\n")
+    }
+    return r as u64
+}
+
+fn mem_unmap(p: u64, n: u64) -> u64 {
+    syscall(11, p, n)
+    return 0
+}
+
+fn mem_zero(p: u64, n: u64) -> u64 {
+    let i: u64 = 0
+    while i < n {
+        store64(p + i, 0)
+        i = i + 8
+    }
+    return 0
+}
+
+// ---------------------------------------------------------------- regions
+
+// Opens a region and returns its handle.
+pub fn mem_region_open() -> u64 {
+    let d: u64 = load64(mem_st() + OFF_DEPTH)
+    if d >= REG_MAX {
+        mem_die("mem_region_open: too many nested regions (64)\n")
+    }
+    let c: u64 = mem_map(CHUNK)
+    store64(c + 8, CHUNK)
+    store64(c + 16, 32)
+    store64(mem_st() + OFF_FIRST + d * 8, c)
+    store64(mem_st() + OFF_CUR + d * 8, c)
+    store64(mem_st() + OFF_DEPTH, d + 1)
+    return c
+}
+
+// Closes the innermost region: every chunk goes back to the system. Returns 0.
+pub fn mem_region_close(r: u64) -> u64 {
+    let d: u64 = load64(mem_st() + OFF_DEPTH)
+    if d == 0 {
+        mem_die("mem_region_close: no region is open\n")
+    }
+    if load64(mem_st() + OFF_FIRST + (d - 1) * 8) != r {
+        mem_die("mem_region_close: this region is not the innermost one; close the inner region first\n")
+    }
+    store64(mem_st() + OFF_DEPTH, d - 1)
+    let c: u64 = r
+    while c != 0 {
+        let next: u64 = load64(c)
+        mem_unmap(c, load64(c + 8))
+        c = next
+    }
+    return 0
+}
+
+// Bumps `n` bytes out of the innermost region.
+fn region_alloc(n: u64) -> u64 {
+    let need: u64 = ((n + 7) & ~7) + HDR
+    let slot: u64 = mem_st() + OFF_CUR + (load64(mem_st() + OFF_DEPTH) - 1) * 8
+    let cur: u64 = load64(slot)
+    let top: u64 = load64(cur + 16)
+    if top + need > load64(cur + 8) {
+        let size: u64 = CHUNK
+        if need + 32 > size {
+            size = (need + 32 + 4095) & ~4095
+        }
+        let c: u64 = mem_map(size)
+        store64(c + 8, size)
+        store64(c + 16, 32)
+        store64(cur, c)
+        store64(slot, c)
+        cur = c
+        top = 32
+    }
+    store64(cur + 16, top + need)
+    let b: u64 = cur + top
+    store64(b, need - HDR)
+    store64(b + 8, ST_REGION)
+    return b + HDR
+}
+
+// ---------------------------------------------------------------- manual allocator
+
+// The class of a block with `total` bytes (header included): the smallest c with 32 << c >= total.
+fn class_of(total: u64) -> u64 {
+    let c: u64 = 0
+    while (32 << c) < total {
+        c = c + 1
+    }
+    return c
+}
+
+fn manual_alloc(n: u64) -> u64 {
+    let total: u64 = ((n + 7) & ~7) + HDR
+    if total > MAX_TOTAL {
+        total = (total + 4095) & ~4095
+        let m: u64 = mem_map(total)
+        store64(m, total - HDR)
+        store64(m + 8, ST_LIVE)
+        return m + HDR
+    }
+    let c: u64 = class_of(total)
+    let head: u64 = mem_st() + OFF_FREE + c * 8
+    let b: u64 = load64(head)
+    if b != 0 {
+        // The first payload word of a free block links to the next free block.
+        store64(head, load64(b + HDR))
+        store64(b + 8, ST_LIVE)
+        mem_zero(b + HDR, load64(b))
+        return b + HDR
+    }
+    let size: u64 = 32 << c
+    let bump: u64 = load64(mem_st() + OFF_ARENA)
+    if bump + size > load64(mem_st() + OFF_ARENA_END) {
+        bump = mem_map(ARENA)
+        store64(mem_st() + OFF_ARENA_END, bump + ARENA)
+    }
+    store64(mem_st() + OFF_ARENA, bump + size)
+    store64(bump, size - HDR)
+    store64(bump + 8, ST_LIVE)
+    return bump + HDR
+}
+
+// ---------------------------------------------------------------- public entry points
+
+// `n` zeroed bytes, 8-aligned: from the innermost open region, else from the manual allocator.
+pub fn mem_alloc(n: u64) -> *u8 {
+    let p: u64
+    if load64(mem_st() + OFF_DEPTH) != 0 {
+        p = region_alloc(n)
+    } else {
+        if mem_manual_on() == 0 {
+            mem_die("mem_alloc: no memory model here: allocate inside a `region`, or add the `alloc` contract\n")
+        }
+        p = manual_alloc(n)
+    }
+    return p as *u8
+}
+
+// Gives a hand-allocated block back. Region memory, a double free, or a pointer that mem_alloc
+// did not return halts by name. `mem_free(0)` does nothing.
+pub fn mem_free(p: *u8) -> u64 {
+    let q: u64 = p as u64
+    if q == 0 {
+        return 0
+    }
+    let b: u64 = q - HDR
+    let st: u64 = load64(b + 8)
+    if st == ST_REGION {
+        mem_die("mem_free: this memory belongs to a region; it is released when the region closes\n")
+    }
+    if st == ST_FREE {
+        mem_die("mem_free: double free\n")
+    }
+    if st != ST_LIVE {
+        mem_die("mem_free: this pointer was not returned by mem_alloc\n")
+    }
+    let total: u64 = load64(b) + HDR
+    if total > MAX_TOTAL {
+        mem_unmap(b, total)
+        return 0
+    }
+    let head: u64 = mem_st() + OFF_FREE + class_of(total) * 8
+    store64(b + 8, ST_FREE)
+    store64(q, load64(head))
+    store64(head, b)
+    return 0
+}
+
+// Grows `p` from `old_n` to `new_n` bytes: a new block holding a copy of the old content. A block in
+// a region is left to the region; a hand-allocated one is freed. `p == 0` is `mem_alloc(new_n)`.
+pub fn mem_grow(p: *u8, old_n: u64, new_n: u64) -> *u8 {
+    let q: u64 = p as u64
+    if q == 0 {
+        return mem_alloc(new_n)
+    }
+    let st: u64 = load64(q - HDR + 8)
+    if st == ST_FREE {
+        mem_die("mem_grow: this block was already freed\n")
+    }
+    if st != ST_LIVE && st != ST_REGION {
+        mem_die("mem_grow: this pointer was not returned by mem_alloc\n")
+    }
+    let r: *u8 = mem_alloc(new_n)
+    let keep: u64 = old_n
+    if new_n < keep {
+        keep = new_n
+    }
+    mem_copy(r, p, keep)
+    if st == ST_LIVE {
+        mem_free(p)
+    }
+    return r
+}

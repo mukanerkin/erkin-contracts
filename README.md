@@ -14,6 +14,11 @@ and none of it is imposed: a project uses a package only by listing it in `confi
 |---|---|
 | `contracts/enum.erkin` | `enum Color { Red, Green = 10, Blue }` — named integer constants |
 | `contracts/match.erkin` | `match <expr> { … }` — integer matching |
+| `contracts/region.erkin` | `region { … }` — stack-like memory: everything allocated inside is released at the end of the block or at any `return` |
+| `contracts/alloc.erkin` | the manual memory model: `mem_alloc(n)` / `mem_free(p)` outside regions |
+| `lib/mem.erkin` | the allocators behind both: region stack, size-class free lists, `mem_grow` |
+| `profiles/web.erkin` | `profile = web`: `region` + `types`, `while`, `for` ([docs](profiles/web.md)) |
+| `profiles/aerospace.erkin` | `profile = aerospace`: no heap allowed ([docs](profiles/aerospace.md)) |
 | `lib/text.erkin` | strings, memory, number ↔ text |
 | `lib/io.erkin` | writing, reading lines, files |
 | `lib/args.erkin` | named and positional arguments |

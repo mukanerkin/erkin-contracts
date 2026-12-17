@@ -1,0 +1,149 @@
+@metal
+
+// `region { <body> }` — a stack-like memory region (B2, design §5).
+//
+//   region {
+//       let p = mem_alloc(1024)    // from this region
+//       ...
+//   }                              // everything allocated inside is released here
+//
+// On entry `mem_region_open()`, on every exit `mem_region_close(r)`: the end of the block, and every
+// `return` inside it (any depth of `if`, any `match` arm; the core's `before_returns` does the
+// rewriting). Regions nest; `mem_alloc` takes from the innermost one. A `break`/`continue` that would
+// leave the region towards an outer loop, and a `goto` out of it, are E0045: close the region first.
+// Memory taken from a region must not be used after the region closes.
+contract region {
+    keywords [region]
+    uses [while]
+    provides [heap]
+    libs [mem]
+
+    parse(cur) {
+        let f = meta.list()
+        meta.list_push(f, meta.parse_block(cur))
+        return f
+    }
+
+    lower(form) {
+        let body = meta.list_get(form, 0)
+        let r = meta.new_name()
+        let close = meta.expr_stmt(meta.call("mem_region_close", args1(meta.name(r))))
+        meta.before_returns(body, close)
+        // A `break`/`continue` still unbound here would leave the region towards an outer loop: it
+        // becomes a `goto` to a name only this contract uses, and the `program` hook diagnoses it.
+        meta.bind_jumps(body, "region$break", "region$continue")
+        let b = meta.block()
+        meta.block_push(b, meta.let(r, meta.call("mem_region_open", meta.list())))
+        meta.block_push(b, body)
+        meta.block_push(b, meta.expr_stmt(meta.call("mem_region_close", args1(meta.name(r)))))
+        return b
+    }
+
+    fn args1(a) {
+        let l = meta.list()
+        meta.list_push(l, a)
+        return l
+    }
+
+    // Diagnoses every jump that leaves a region. Lowered, a region is a statement
+    // `let r = mem_region_open()` followed (in the same block) by its body and a last
+    // `mem_region_close(r)`; the jumps in between must stay among the labels defined in between.
+    program(p) {
+        scan(p)
+        return 0
+    }
+
+    fn scan(h) {
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            let c = meta.child(h, i)
+            if is_open(c) {
+                let j = last_close(h, n, i, c)
+                if j != 0 {
+                    check(h, i + 1, j)
+                }
+            }
+            scan(c)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // `let r = mem_region_open()`
+    fn is_open(c) {
+        if meta.kind(c) == 8 && meta.child_count(c) == 1 {
+            let v = meta.child(c, 0)
+            return meta.kind(v) == 22 && meta.name_eq(v, "mem_region_open")
+        }
+        return 0
+    }
+
+    // The index of the last sibling after `i` that is `mem_region_close(<the let's name>)`; 0 if none.
+    fn last_close(h, n, i, open) {
+        let found = 0
+        let k = i + 1
+        while k < n {
+            let s = meta.child(h, k)
+            if meta.kind(s) == 13 {
+                let v = meta.child(s, 0)
+                if meta.kind(v) == 22 && meta.name_eq(v, "mem_region_close") && meta.child_count(v) == 1 {
+                    let a = meta.child(v, 0)
+                    if meta.kind(a) == 20 && meta.name_eq(a, open) {
+                        found = k
+                    }
+                }
+            }
+            k = k + 1
+        }
+        return found
+    }
+
+    // The siblings `from..to` of `h` are the region's body.
+    fn check(h, from, to) {
+        let labels = meta.map()
+        let k = from
+        while k < to {
+            labels_of(meta.child(h, k), labels)
+            k = k + 1
+        }
+        k = from
+        while k < to {
+            jumps_of(meta.child(h, k), labels)
+            k = k + 1
+        }
+        return 0
+    }
+
+    fn labels_of(h, labels) {
+        if meta.kind(h) == 15 {
+            meta.map_set(labels, h, 1)
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            labels_of(meta.child(h, i), labels)
+            i = i + 1
+        }
+        return 0
+    }
+
+    fn jumps_of(h, labels) {
+        if meta.kind(h) == 16 && meta.map_has(labels, h) == 0 {
+            if meta.name_eq(h, "region$break") {
+                meta.error(h, "a `break` inside a `region` would leave it towards an outer loop; close the region first (a loop inside the region may use `break`)")
+            }
+            if meta.name_eq(h, "region$continue") {
+                meta.error(h, "a `continue` inside a `region` would leave it towards an outer loop; close the region first (a loop inside the region may use `continue`)")
+            }
+            meta.error(h, "a `goto` out of a `region` is not allowed; close the region first")
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            jumps_of(meta.child(h, i), labels)
+            i = i + 1
+        }
+        return 0
+    }
+}

@@ -1,0 +1,4 @@
+profile aerospace {
+    contracts [types, while, for]
+    forbid [heap]
+}

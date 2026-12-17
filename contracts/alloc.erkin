@@ -1,0 +1,43 @@
+@metal
+
+// `alloc` — the manual memory model (B2, design §5): `mem_alloc(n)` / `mem_free(p)` outside any
+// region, from size-class free lists (`lib/mem`). There is no new syntax. The user writes `use mem`
+// to see the names; the contract only switches the manual allocator on (without it, allocating
+// outside a region halts). It can be combined with `region`: allocation inside a region block still
+// comes from that region.
+//
+// How: `lib/mem.erkin` has `pub fn mem_manual_on() { return 0 }`; the `program` hook rewrites that
+// `0` to `1`.
+contract alloc {
+    uses [while]
+    provides [heap]
+    libs [mem]
+
+    program(p) {
+        let n = meta.child_count(p)
+        let i = 0
+        while i < n {
+            let d = meta.child(p, i)
+            if meta.kind(d) == 2 && meta.name_eq(d, "mem_manual_on") {
+                flip(d)
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // The `fn`'s body is a block of one `return 0`.
+    fn flip(h) {
+        if meta.kind(h) == 18 {
+            meta.replace(h, meta.int(1))
+            return 0
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            flip(meta.child(h, i))
+            i = i + 1
+        }
+        return 0
+    }
+}
