@@ -174,7 +174,7 @@ for i in 0..map_len(m) {
 }
 ```
 
-Tests: `crates/uncle/tests/b2_kaplar.rs` in the erkin-lang repository.
+Tests: `crates/uncle/tests/b2_containers.rs` in the erkin-lang repository.
 
 ## Example
 
