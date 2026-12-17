@@ -1,42 +1,43 @@
 @metal
 
-// `match <ifade> { <kol>… }` — tamsayı eşleme (B1.5, tasarım §4).
+// `match <expr> { <arm>… }` — integer matching (B1.5, design §4).
 //
 //   match r {
 //       1, 2 => { … }
 //       R.A => { … }
 //       -1 => { … }
-//       _ => { … }          // isteğe bağlı varsayılan kol; en fazla bir, sonda
+//       _ => { … }          // optional default arm; at most one, last
 //   }
 //
-// İfade bir kez hesaplanıp üretilmiş bir değişkende tutulur; kollar sırayla `==` ile denetlenir,
-// ilk eşleşen kol koşar, düşme yok. `_` yoksa eşleşmeyen durumda hiçbir şey olmaz. Şimdilik
-// yalnız deyim.
+// The expression is evaluated once and kept in a generated variable; the arms are tested in
+// order with `==`, the first matching arm runs, there is no fall-through. Without `_`, nothing
+// happens when no arm matches. For now a statement only.
 //
-// Desen: tamsayı literali, karakter sabiti, `-literal`, `const` adı (çekirdek kancalardan önce
-// literale çevirir) ya da `Ad.Uye` (`enum` kontratı tamsayıya çevirir). Biçim denetimi ve aynı
-// desenin iki kez yazılması `program` kancasında denetlenir: değerler (`int_value`) yalnız orada
-// okunur. Kanca, `lower`'ın ürettiği `$match$…` değişkeniyle yapılan `==` karşılaştırmalarını
-// bulur; her `match` kendi değişkenini aldığı için desenler değişken adına göre gruplanır.
-// `match` kontratı `types`'tan önce listelenmelidir (`types` karşılaştırmaları yeniden yazar).
+// Pattern: an integer literal, a character constant, `-literal`, a `const` name (the core turns
+// it into a literal before the hooks) or `Name.Member` (the `enum` contract turns it into an
+// integer). The form check and a pattern written twice are checked in the `program` hook: values
+// (`int_value`) are read only there. The hook finds the `==` comparisons against the `$match$…`
+// variable that `lower` generates; since every `match` gets its own variable, patterns are grouped
+// by variable name. The `match` contract must be listed before `types` (`types` rewrites
+// comparisons).
 contract match {
     keywords [match]
     uses [while]
 
-    // Biçim = [ifade, kollar, varsayılan]: kol = [desenler, blok]; varsayılan 0 ya da 1
-    // öğeli liste (blok).
+    // Form = [expr, arms, default]: arm = [patterns, block]; default is a list of 0 or 1
+    // items (the block).
     parse(cur) {
         let e = meta.parse_expr(cur)
         meta.expect_symbol(cur, "{")
         meta.skip_newlines(cur)
         if meta.peek_symbol(cur, "}") {
-            meta.error(0, "`match` boş; en az bir kol yaz: `<desen> => { … }`")
+            meta.error(0, "`match` is empty; write at least one arm: `<pattern> => { … }`")
         }
         let arms = meta.list()
         let def = meta.list()
         while meta.peek_symbol(cur, "}") == 0 {
             if meta.list_len(def) != 0 {
-                meta.error(meta.parse_expr(cur), "`_` kolu sonda olmalı; ondan sonra kol yazılamaz")
+                meta.error(meta.parse_expr(cur), "the `_` arm must come last; no arm may follow it")
             }
             if meta.peek_word(cur, "_") {
                 meta.expect_word(cur, "_")
@@ -65,8 +66,8 @@ contract match {
         return f
     }
 
-    // `let t = e`; her kol için `if !(t == d1 || t == d2) goto sonraki; blok; goto bitis`;
-    // varsa varsayılan blok; `bitis`.
+    // `let t = e`; for each arm `if !(t == p1 || t == p2) goto next; block; goto end`;
+    // the default block if any; `end`.
     lower(form) {
         let arms = meta.list_get(form, 1)
         let def = meta.list_get(form, 2)
@@ -99,29 +100,29 @@ contract match {
         return b
     }
 
-    // Desenleri denetler; programı değiştirmez.
+    // Checks the patterns; does not change the program.
     program(p) {
         let buf[16]
         walk(p, meta.map(), buf)
         return 0
     }
 
-    // `_` tek başına bir kol olmalı (`1, _` yazılamaz); öbür desenler ifadedir.
+    // `_` must be an arm on its own (`1, _` is not allowed); other patterns are expressions.
     fn pattern(cur) {
         if meta.peek_word(cur, "_") {
-            meta.error(meta.parse_expr(cur), "`_` desenler arasında yazılamaz; varsayılan kol tek başına `_ => { … }` olur")
+            meta.error(meta.parse_expr(cur), "`_` cannot appear among patterns; the default arm is `_ => { … }` on its own")
         }
         return meta.parse_expr(cur)
     }
 
-    // `=>` iki belirteçtir: `=` ve `>`.
+    // `=>` is two tokens: `=` and `>`.
     fn arrow(cur) {
         meta.expect_symbol(cur, "=")
         meta.expect_symbol(cur, ">")
         return 0
     }
 
-    // `$match$… == desen` karşılaştırmalarını arar (g: değişken adı → desen tabloları).
+    // Looks for `$match$… == pattern` comparisons (g: variable name → pattern tables).
     fn walk(h, g, buf) {
         if meta.kind(h) == 24 {
             if meta.op(h) == 9 {
@@ -143,7 +144,7 @@ contract match {
         return 0
     }
 
-    // Ad bu kontratın ürettiği bir ad mı (`$match$`)?
+    // Is the name one this contract generated (`$match$`)?
     fn own_name(h, buf) {
         if meta.name_text(h, buf, 16) < 8 {
             return 0
@@ -151,8 +152,8 @@ contract match {
         return load8(buf) == 36 && load8(buf + 1) == 109 && load8(buf + 2) == 97 && load8(buf + 3) == 116 && load8(buf + 4) == 99 && load8(buf + 5) == 104 && load8(buf + 6) == 36
     }
 
-    // Desen tabloları (değişken başına): 0..3 tamsayı değerleri (üst iki bite göre; tablo
-    // anahtarı 62 bit), 4 `Ad.Uye` desenleri (ad → (üye → 1)).
+    // Pattern tables (per variable): 0..3 integer values (split by the top two bits; a table
+    // key is 62 bits), 4 `Name.Member` patterns (name → (member → 1)).
     fn check(t, pat, g) {
         let st = meta.map_get(g, t)
         if st == 0 {
@@ -188,7 +189,7 @@ contract match {
                 return 0
             }
         }
-        meta.error(pat, "`match` deseni sabit olmalı: tamsayı, karakter sabiti, `-tamsayı`, `const` adı ya da `Enum.Uye`")
+        meta.error(pat, "a `match` pattern must be constant: an integer, a character constant, `-integer`, a `const` name or `Enum.Member`")
         return 0
     }
 
@@ -212,7 +213,7 @@ contract match {
     }
 
     fn dup(pat) {
-        meta.error(pat, "aynı desen bu `match`'te iki kez yazılmış; ilk eşleşen kol koşar, bu desen hiç eşleşmez")
+        meta.error(pat, "the same pattern is written twice in this `match`; the first matching arm runs, so this pattern never matches")
         return 0
     }
 }

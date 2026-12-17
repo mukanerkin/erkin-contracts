@@ -1,12 +1,12 @@
 @sys
 use mem, io, text
 
-// list — 8 baytlık öğelerin büyüyen dizisi (sayılar ya da işaretçiler, `as u64` ile).
-// Gereken kontratlar: types, while, for. Bellek `mem` modülünden (`mem_alloc`, `mem_grow`).
+// list — a growing array of 8-byte items (numbers or pointers, via `as u64`).
+// Required contracts: types, while, for. Memory comes from the `mem` module (`mem_alloc`, `mem_grow`).
 //
-// Sınır dışı indeks ve boş listeden `list_pop` sessiz geçmez: fonksiyon adını ve indeksi
-// stderr'e yazıp programı 134 ile durdurur. Büyüme ikiye katlayarak; eski yer bellek modeline
-// bırakılır (`mem_grow`), `mem_free` çağrılmaz.
+// An out-of-bounds index and `list_pop` on an empty list are not silent: they write the function
+// name and the index to stderr and stop the program with 134. Growth is by doubling; the old block
+// is left to the memory model (`mem_grow`), `mem_free` is not called.
 
 pub struct List {
     p: *u64,
@@ -14,26 +14,26 @@ pub struct List {
     cap: u64
 }
 
-// İlk sığa (öğe).
-const LIST_ILK = 8
+// Initial capacity (items).
+const LIST_INITIAL = 8
 
-// Boş liste.
+// An empty list.
 pub fn list_new() -> *List {
     let l: *List = mem_alloc(24) as *List
-    l.p = mem_alloc(LIST_ILK * 8) as *u64
+    l.p = mem_alloc(LIST_INITIAL * 8) as *u64
     l.n = 0
-    l.cap = LIST_ILK
+    l.cap = LIST_INITIAL
     return l
 }
 
-// `ad: indeks i sınır dışı (uzunluk n)` yazar ve 134 ile durur.
-fn list_sinir(ad: *u8, i: u64, n: u64) -> u64 {
+// Writes `name: index i out of bounds (length n)` and stops with 134.
+fn list_bounds(name: *u8, i: u64, n: u64) -> u64 {
     let b: [u8; 21]
-    eprint(ad)
-    eprint(": indeks ")
+    eprint(name)
+    eprint(": index ")
     u64_to_dec(i, &b)
     eprint(&b)
-    eprint(" sınır dışı (uzunluk ")
+    eprint(" out of bounds (length ")
     u64_to_dec(n, &b)
     eprint(&b)
     eprint(")\n")
@@ -41,44 +41,44 @@ fn list_sinir(ad: *u8, i: u64, n: u64) -> u64 {
     return 0
 }
 
-// Sona ekler. Yeni uzunluğu döner.
+// Appends at the end. Returns the new length.
 pub fn list_push(l: *List, v: u64) -> u64 {
     if l.n == l.cap {
-        let yeni: u64 = l.cap * 2
-        l.p = mem_grow(l.p as *u8, l.cap * 8, yeni * 8) as *u64
-        l.cap = yeni
+        let new_cap: u64 = l.cap * 2
+        l.p = mem_grow(l.p as *u8, l.cap * 8, new_cap * 8) as *u64
+        l.cap = new_cap
     }
     l.p[l.n] = v
     l.n = l.n + 1
     return l.n
 }
 
-// `i`. öğe; `i >= list_len` ise durur.
+// The `i`th item; stops if `i >= list_len`.
 pub fn list_get(l: *List, i: u64) -> u64 {
     if i >= l.n {
-        list_sinir("list_get", i, l.n)
+        list_bounds("list_get", i, l.n)
     }
     return l.p[i]
 }
 
-// `i`. öğeyi `v` yapar; `i >= list_len` ise durur. 0 döner.
+// Sets the `i`th item to `v`; stops if `i >= list_len`. Returns 0.
 pub fn list_set(l: *List, i: u64, v: u64) -> u64 {
     if i >= l.n {
-        list_sinir("list_set", i, l.n)
+        list_bounds("list_set", i, l.n)
     }
     l.p[i] = v
     return 0
 }
 
-// Öğe sayısı.
+// Number of items.
 pub fn list_len(l: *List) -> u64 {
     return l.n
 }
 
-// Son öğeyi çıkarıp döner; liste boşsa durur.
+// Removes and returns the last item; stops if the list is empty.
 pub fn list_pop(l: *List) -> u64 {
     if l.n == 0 {
-        eprint("list_pop: liste boş\n")
+        eprint("list_pop: list is empty\n")
         syscall(231, 134)
     }
     l.n = l.n - 1

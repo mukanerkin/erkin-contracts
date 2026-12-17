@@ -1,72 +1,74 @@
-# erkin-contracts — Erkin'in resmi paketleri
+# erkin-contracts — Erkin's official packages
 
-[Erkin](https://github.com/mukanerkin/erkin-bootstrap) dilinin çekirdek dışı resmi kontratları
-ve Erkin ile yazılmış kütüphanesi.
+The official non-core contracts of the [Erkin](https://github.com/mukanerkin/erkin-bootstrap) language
+and its library written in Erkin.
 
-Erkin'in çekirdeği temiz kalır: yalnız her türlü projenin ortak ihtiyacını içerir. Temel döngü
-ve tür kontratları (`while`, `for`, `types`) uncle ile gelir. Geri kalan her şey bu depodadır ve
-hiçbiri dayatılmaz: bir proje bir paketi yalnız `config.erkin`'de listeleyerek (kontrat) ya da
-`use` yazarak (kütüphane) kullanır.
+Erkin's core stays clean: it holds only what every kind of project needs. The basic loop and
+type contracts (`while`, `for`, `types`) ship with uncle. Everything else lives in this repository
+and none of it is imposed: a project uses a package only by listing it in `config.erkin`
+(a contract) or by writing `use` (the library).
 
-## İçindekiler
+## Contents
 
-| Yol | Ne |
+| Path | What |
 |---|---|
-| `contracts/enum.erkin` | `enum Renk { Kirmizi, Yesil = 10, Mavi }` — adlı tamsayı sabitleri |
-| `contracts/match.erkin` | `match <ifade> { … }` — tamsayı eşleme |
-| `lib/text.erkin` | dizeler, bellek, sayı ↔ metin |
-| `lib/io.erkin` | yazma, satır okuma, dosya |
-| `lib/args.erkin` | isimli ve isimsiz argümanlar |
-| `lib/rand.erkin` | tohum ve PRNG (xorshift64*) |
-| `lib/time.erkin` | saatler |
+| `contracts/enum.erkin` | `enum Color { Red, Green = 10, Blue }` — named integer constants |
+| `contracts/match.erkin` | `match <expr> { … }` — integer matching |
+| `lib/text.erkin` | strings, memory, number ↔ text |
+| `lib/io.erkin` | writing, reading lines, files |
+| `lib/args.erkin` | named and positional arguments |
+| `lib/rand.erkin` | seed and PRNG (xorshift64*) |
+| `lib/time.erkin` | clocks |
 
-Kütüphanenin ayrıntılı belgesi: [`lib/README.md`](lib/README.md).
+Detailed library documentation: [`lib/README.md`](lib/README.md).
 
-Yeni resmi kontratlar ve kütüphaneler (HTTP, PostgreSQL, model kontratları…) de buraya gelecek.
+New official contracts and libraries (HTTP, PostgreSQL, model contracts…) will land here too.
 
-## Kurulum
+## Installation
 
-uncle kontratları `$ERKIN_HOME/contracts/<ad>.erkin`'de, kütüphaneyi `$ERKIN_HOME/lib/<yol>.erkin`'de
-arar; `ERKIN_HOME` yoksa `~/.erkin` kullanılır. Bu depo o düzende olduğu için bir klon yeter:
+uncle looks for contracts in `$ERKIN_HOME/contracts/<name>.erkin` and for the library in
+`$ERKIN_HOME/lib/<path>.erkin`; without `ERKIN_HOME` it uses `~/.erkin`. This repository has that
+layout, so a clone is enough:
 
 ```bash
 git clone https://github.com/mukanerkin/erkin-contracts.git ~/.erkin
 ```
 
-Başka bir yere klonlamak için `ERKIN_HOME`'u klonun yoluna ayarlayın:
+To clone somewhere else, set `ERKIN_HOME` to the clone's path:
 
 ```bash
-git clone https://github.com/mukanerkin/erkin-contracts.git /yol/erkin-contracts
-export ERKIN_HOME=/yol/erkin-contracts
+git clone https://github.com/mukanerkin/erkin-contracts.git /path/erkin-contracts
+export ERKIN_HOME=/path/erkin-contracts
 ```
 
-Güncellemek için klonda `git pull`.
+To update, run `git pull` in the clone.
 
-Kontrat arama sırası: projenin `src/contracts/`'u, sonra `$ERKIN_HOME/contracts`, sonra uncle'ın
-kurulum dizini (`$UNCLE_CONTRACTS_DIR`). Kütüphane arama sırası: proje `src/`'si, sonra
-`$ERKIN_HOME/lib`, sonra `$UNCLE_LIB_DIR`. İlk bulunan kazanır; yani bir proje buradaki bir
-paketi kendi kopyasıyla gölgeleyebilir.
+Contract search order: the project's `src/contracts/`, then `$ERKIN_HOME/contracts`, then uncle's
+install directory (`$UNCLE_CONTRACTS_DIR`). Library search order: the project's `src/`, then
+`$ERKIN_HOME/lib`, then `$UNCLE_LIB_DIR`. The first match wins, so a project can shadow a package
+here with its own copy.
 
-## Uyumlu uncle sürümü
+## Compatible uncle version
 
-erkin-bootstrap `9e0a451` (2026-12-13) ve sonrası. Bu depodaki dosyalar o commit'teki
-`contracts/match.erkin`, `contracts/enum.erkin` ve `lib/`'in bayt bayt aynısıdır (yalnız
-`lib/README.md`'nin başlığı ve test satırı yeni yere göre düzeltildi).
+erkin-bootstrap `9e0a451` (2026-12-13) and later. The files in this repository started as
+byte-for-byte copies of `contracts/match.erkin`, `contracts/enum.erkin` and `lib/` at that commit
+(only the title and the test line of `lib/README.md` were adjusted to the new location); since then
+they have been translated to English, which changed comments, private names and diagnostic texts.
 
-`enum` ve `match` kontratları `uses [while]` der: `while` uncle ile gelir.
+The `enum` and `match` contracts say `uses [while]`: `while` ships with uncle.
 
-## Kullanım: `config.erkin`'de sıra
+## Usage: order in `config.erkin`
 
-`enum` ve `match` kullanan proje bunları `types`'tan **önce** listeler; yoksa `types`, `Ad.Uye`'yi
-yapı alanı sanar ve uncle sırayı E0045 ile söyler:
+A project that uses `enum` and `match` lists them **before** `types`; otherwise `types` takes
+`Name.Member` for a struct field, and uncle reports the order with E0045:
 
 ```
 layer = sys
 contracts = [enum, match, types, while, for]
 ```
 
-Kütüphane `@sys` katmanında, `types`, `while` ve `for` ile yazılmıştır; kullanan proje en az
-bunları listeler:
+The library is written at the `@sys` layer with `types`, `while` and `for`; a project that uses it
+lists at least these:
 
 ```
 layer = sys

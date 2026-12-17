@@ -1,13 +1,13 @@
 @sys
 use mem, text
 
-// buf — büyüyen bayt/metin tamponu.
-// Gereken kontratlar: types, while, for. Bellek `mem` modülünden (`mem_alloc`, `mem_grow`):
-// projede bir bellek modeli seçili olmalı (`profile = web` ya da `contracts = [region]`).
+// buf — a growing byte/text buffer.
+// Required contracts: types, while, for. Memory comes from the `mem` module (`mem_alloc`,
+// `mem_grow`): the project must select a memory model (`profile = web` or `contracts = [region]`).
 //
-// İçerik her zaman NUL ile biter: `buf_text` doğrudan `print`'e verilebilir. Tampon ikiye
-// katlayarak büyür; büyümede eski yer bellek modeline bırakılır (`mem_grow`), `mem_free`
-// çağrılmaz. `buf_text`'in döndüğü adres bir sonraki büyümeye kadar geçerlidir.
+// The content always ends with a NUL: `buf_text` can be passed straight to `print`. The buffer
+// grows by doubling; on growth the old block is left to the memory model (`mem_grow`), `mem_free`
+// is not called. The address `buf_text` returns stays valid until the next growth.
 
 pub struct Buf {
     p: *u8,
@@ -15,33 +15,33 @@ pub struct Buf {
     cap: u64
 }
 
-// İlk sığa (NUL dahil). Küçük metinler büyümeden sığar.
-const BUF_ILK = 16
+// Initial capacity (NUL included). Small texts fit without growing.
+const BUF_INITIAL = 16
 
-// Boş tampon ("" metni).
+// An empty buffer (the text "").
 pub fn buf_new() -> *Buf {
     let b: *Buf = mem_alloc(24) as *Buf
-    b.p = mem_alloc(BUF_ILK)
+    b.p = mem_alloc(BUF_INITIAL)
     b.n = 0
-    b.cap = BUF_ILK
+    b.cap = BUF_INITIAL
     return b
 }
 
-// `n + 1` bayta (NUL dahil) yer açar: sığa yetene dek ikiye katlar.
+// Makes room for `n + 1` bytes (NUL included): doubles until the capacity is enough.
 fn buf_reserve(b: *Buf, n: u64) -> u64 {
     if n + 1 <= b.cap {
         return 0
     }
-    let yeni: u64 = b.cap * 2
-    while yeni < n + 1 {
-        yeni = yeni * 2
+    let new_cap: u64 = b.cap * 2
+    while new_cap < n + 1 {
+        new_cap = new_cap * 2
     }
-    b.p = mem_grow(b.p, b.cap, yeni)
-    b.cap = yeni
+    b.p = mem_grow(b.p, b.cap, new_cap)
+    b.cap = new_cap
     return 0
 }
 
-// `p`'nin ilk `n` baytını sona ekler (içinde NUL olabilir). Yeni uzunluğu döner.
+// Appends the first `n` bytes of `p` (they may contain a NUL). Returns the new length.
 pub fn buf_append(b: *Buf, p: *u8, n: u64) -> u64 {
     buf_reserve(b, b.n + n)
     mem_copy(b.p + b.n, p, n)
@@ -50,7 +50,7 @@ pub fn buf_append(b: *Buf, p: *u8, n: u64) -> u64 {
     return b.n
 }
 
-// Bir bayt ekler. Yeni uzunluğu döner.
+// Appends one byte. Returns the new length.
 pub fn buf_push(b: *Buf, c: u8) -> u64 {
     buf_reserve(b, b.n + 1)
     b.p[b.n] = c
@@ -59,17 +59,17 @@ pub fn buf_push(b: *Buf, c: u8) -> u64 {
     return b.n
 }
 
-// Bayt sayısı (NUL hariç).
+// Number of bytes (NUL excluded).
 pub fn buf_len(b: *Buf) -> u64 {
     return b.n
 }
 
-// NUL ile biten içerik.
+// The NUL-terminated content.
 pub fn buf_text(b: *Buf) -> *u8 {
     return b.p
 }
 
-// İçeriği boşaltır; sığa korunur. 0 döner.
+// Empties the content; the capacity is kept. Returns 0.
 pub fn buf_clear(b: *Buf) -> u64 {
     b.n = 0
     b.p[0] = 0

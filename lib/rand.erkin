@@ -1,17 +1,17 @@
 @sys
 
-// rand — işletim sisteminden tohum ve küçük bir PRNG (xorshift64*, Vigna 2014).
-// Gereken kontratlar: types, while, for.
+// rand — a seed from the operating system and a small PRNG (xorshift64*, Vigna 2014).
+// Required contracts: types, while, for.
 //
-// Kriptografik değildir: oyun, simülasyon, karıştırma içindir.
+// Not cryptographic: meant for games, simulations, shuffling.
 
-// Üreteç durumu; sıfır olmamalı (`rng_init` bunu sağlar).
+// Generator state; must not be zero (`rng_init` ensures this).
 pub struct Rng {
     s: u64
 }
 
-// Durumu `seed` ile kurar. xorshift sıfır durumda kilitlenir; `seed = 0` ise sabit, sıfır
-// olmayan bir tohum (altın oran sabiti 0x9E3779B97F4A7C15) kullanılır.
+// Sets the state from `seed`. xorshift locks up in the zero state; for `seed = 0` a fixed non-zero
+// seed (the golden ratio constant 0x9E3779B97F4A7C15) is used.
 pub fn rng_init(r: *Rng, seed: u64) -> u64 {
     if seed == 0 {
         r.s = 0x9E3779B97F4A7C15
@@ -21,8 +21,8 @@ pub fn rng_init(r: *Rng, seed: u64) -> u64 {
     return 0
 }
 
-// İşletim sisteminden 8 rastgele bayt (`getrandom`). Başarısızsa 0 döner (`rng_init` onu
-// sabit tohuma çevirir).
+// 8 random bytes from the operating system (`getrandom`). Returns 0 on failure (`rng_init` turns
+// that into the fixed seed).
 pub fn rng_seed_os() -> u64 {
     let t: u64 = 0
     if syscall(318, &t, 8, 0) != 8 {
@@ -31,7 +31,7 @@ pub fn rng_seed_os() -> u64 {
     return t
 }
 
-// Sıradaki 64 bitlik değer: x ^= x >> 12; x ^= x << 25; x ^= x >> 27; çıktı x · 0x2545F4914F6CDD1D.
+// The next 64-bit value: x ^= x >> 12; x ^= x << 25; x ^= x >> 27; output x · 0x2545F4914F6CDD1D.
 pub fn rng_next(r: *Rng) -> u64 {
     let x: u64 = r.s
     x = x ^ (x >> 12)
@@ -41,16 +41,16 @@ pub fn rng_next(r: *Rng) -> u64 {
     return x * 0x2545F4914F6CDD1D
 }
 
-// [0, n) aralığında yansız değer (reddetmeyle: 2^64 mod n'den küçük değerler atılır).
-// n = 0 ise 0.
+// An unbiased value in [0, n) (by rejection: values below 2^64 mod n are discarded).
+// 0 if n = 0.
 pub fn rng_below(r: *Rng, n: u64) -> u64 {
     if n == 0 {
         return 0
     }
-    // (2^64 − n) mod n = 2^64 mod n: bu eşiğin altındaki değerler fazladan bir tur sayar.
-    let esik: u64 = (0 - n) % n
+    // (2^64 − n) mod n = 2^64 mod n: values below this threshold would count one extra round.
+    let threshold: u64 = (0 - n) % n
     let v: u64 = rng_next(r)
-    while v < esik {
+    while v < threshold {
         v = rng_next(r)
     }
     return v % n

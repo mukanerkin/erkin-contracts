@@ -1,34 +1,34 @@
 @metal
 
-// `enum` — adlı tamsayı sabitleri (B1.5, tasarım §4).
+// `enum` — named integer constants (B1.5, design §4).
 //
-//   pub enum Renk {
-//       Kirmizi            // 0
-//       Yesil = 10,        // 10
-//       Mavi               // 11
+//   pub enum Color {
+//       Red                // 0
+//       Green = 10,        // 10
+//       Blue               // 11
 //   }
 //
-// Üst seviye bildirim; üyeler `,` ya da satır sonuyla ayrılır, son ayırıcı isteğe bağlı.
-// Değerler 0'dan başlar, `= N` sonrakini N+1'den sürdürür; `N` tamsayı literali ya da karakter
-// sabiti. `Ad.Uye` erişimi `program` kancasında tamsayı literaline çevrilir, bildirim silinir.
-// `enum` adı şimdilik tür adı değildir.
+// A top-level declaration; members are separated by `,` or a line end, the last separator is
+// optional. Values start at 0, `= N` continues the next one from N+1; `N` is an integer literal or
+// a character constant. A `Name.Member` access is turned into an integer literal in the `program`
+// hook, and the declaration is removed. An `enum` name is not a type name yet.
 //
-// Görünürlük `types`'taki yapılar gibidir: özel enum yalnız kendi dosyasında, `pub enum` onu
-// `use` eden dosyalarda görünür (`pub` adlar proje genelinde tek). Fonksiyonun parametresi ya da
-// yereli, `static` adı enum adını gölgeler: `n.x` o zaman alan erişimidir.
+// Visibility works like structs in `types`: a private enum is visible only in its own file, a
+// `pub enum` in the files that `use` it (`pub` names are unique across the project). A function
+// parameter or local, or a `static` name, shadows an enum name: `n.x` is then a field access.
 //
-// Sıra: kanca `types`'tan önce koşmalı, `contracts = [enum, types, …]`; yoksa `types` `Ad.Uye`'yi
-// yapı alanı sanır.
+// Order: the hook must run before `types`, `contracts = [enum, types, …]`; otherwise `types` takes
+// `Name.Member` for a struct field.
 //
-// Bağlam tamponu `c`: [0] dosya başına enum tabloları (dosya → (ad → tanım)), [8] `pub` enum'lar
-// (ad → tanım), [16] özel enum'lar (ad → dosya; başka dosyadan başvuruyu teşhis için), [24] mesaj
-// tamponu adresi, [32] mesaj uzunluğu, [40] `static` adları.
-// Tanım bir tablodur: 0 üyeler (ad → değer), 1 bildirimin dosyası.
+// Context buffer `c`: [0] per-file enum tables (file → (name → definition)), [8] `pub` enums
+// (name → definition), [16] private enums (name → file; to diagnose a reference from another
+// file), [24] message buffer address, [32] message length, [40] `static` names.
+// A definition is a table: 0 members (name → value), 1 the declaring file.
 contract enum {
     keywords [enum]
     uses [while]
 
-    // Biçim = [ad, [[üye], [üye, değer], …]]; doğrulama `program` kancasında.
+    // Form = [name, [[member], [member, value], …]]; validated in the `program` hook.
     parse(cur) {
         let name = meta.parse_ident(cur)
         meta.expect_symbol(cur, "{")
@@ -89,7 +89,7 @@ contract enum {
         return 0
     }
 
-    // Bildirimi denetleyip tablolara yazar.
+    // Checks the declaration and records it in the tables.
     fn declare(d, c) {
         let form = meta.child(d, 0)
         let name = meta.child(form, 0)
@@ -103,23 +103,26 @@ contract enum {
         let vis = meta.is_pub(d)
         if meta.map_has(own, name) {
             msg_start(c)
+            msg_str(c, "enum ")
             msg_q(c, name)
-            msg_str(c, " enum'u bu dosyada iki kez tanımlı")
+            msg_str(c, " is defined twice in this file")
             msg_fail(d, c)
         }
         if meta.child_count(ms) == 0 {
             msg_start(c)
+            msg_str(c, "enum ")
             msg_q(c, name)
-            msg_str(c, " enum'u boş; en az bir üye yaz")
+            msg_str(c, " is empty; write at least one member")
             msg_fail(d, c)
         }
         if vis {
             if meta.map_has(load64(c + 8), name) {
                 msg_start(c)
+                msg_str(c, "enum ")
                 msg_q(c, name)
-                msg_str(c, " ")
+                msg_str(c, " is also defined as `pub enum` in ")
                 msg_file(c, meta.map_get(meta.map_get(load64(c + 8), name), 1))
-                msg_str(c, " dosyasında da `pub enum` olarak tanımlı; `pub enum` adları proje genelinde tek olmalı")
+                msg_str(c, "; `pub enum` names must be unique across the project")
                 msg_fail(d, c)
             }
         }
@@ -135,30 +138,32 @@ contract enum {
                 let v = meta.child(m, 1)
                 if meta.kind(v) != 18 {
                     msg_start(c)
+                    msg_str(c, "the value of member ")
                     msg_q(c, mn)
-                    msg_str(c, " üyesinin değeri tamsayı literali ya da karakter sabiti olmalı")
+                    msg_str(c, " must be an integer literal or a character constant")
                     msg_fail(v, c)
                 }
                 next = meta.int_value(v)
             }
             if meta.map_has(members, mn) {
                 msg_start(c)
+                msg_str(c, "member ")
                 msg_q(c, mn)
-                msg_str(c, " üyesi ")
+                msg_str(c, " is written twice in enum ")
                 msg_q(c, name)
-                msg_str(c, " enum'unda iki kez yazılmış")
                 msg_fail(mn, c)
             }
             let vm = sub(seen, next >> 62)
             let lo = next & 0x3FFFFFFFFFFFFFFF
             if meta.map_has(vm, lo) {
                 msg_start(c)
+                msg_str(c, "member ")
                 msg_q(c, mn)
-                msg_str(c, " üyesinin değeri ")
+                msg_str(c, " has the value ")
                 msg_num(c, next)
-                msg_str(c, ", ")
+                msg_str(c, ", the same as member ")
                 msg_q(c, meta.map_get(vm, lo))
-                msg_str(c, " üyesiyle aynı; enum değerleri farklı olmalı")
+                msg_str(c, "; enum values must be distinct")
                 msg_fail(mn, c)
             }
             meta.map_set(vm, lo, mn)
@@ -187,7 +192,7 @@ contract enum {
         return m
     }
 
-    // Fonksiyonun parametre ve yerel adları (kapsamdan bağımsız; gölgeleme için).
+    // The function's parameter and local names (regardless of scope; for shadowing).
     fn collect(h, locals) {
         let k = meta.kind(h)
         if k == 3 || k == 8 || k == 9 {
@@ -202,7 +207,7 @@ contract enum {
         return 0
     }
 
-    // `Ad.Uye` alan düğümlerini tamsayıyla değiştirir.
+    // Replaces `Name.Member` field nodes with an integer.
     fn walk(h, locals, c) {
         if meta.kind(h) == 25 {
             let b = meta.child(h, 0)
@@ -213,10 +218,10 @@ contract enum {
                         let members = meta.map_get(def, 0)
                         if meta.map_has(members, h) == 0 {
                             msg_start(c)
+                            msg_str(c, "enum ")
                             msg_q(c, b)
-                            msg_str(c, " enum'unda ")
+                            msg_str(c, " has no member ")
                             msg_q(c, h)
-                            msg_str(c, " üyesi yok")
                             msg_fail(h, c)
                         }
                         meta.replace(h, meta.int(meta.map_get(members, h)))
@@ -234,8 +239,8 @@ contract enum {
         return 0
     }
 
-    // Adın enum tanımı: önce adın kendi dosyasının enum'ları, sonra `pub` enum'lar. Başka
-    // dosyanın özel enum'u ya da `use` edilmemiş dosyanın `pub` enum'u teşhistir; hiç yoksa 0.
+    // The name's enum definition: first the enums of the name's own file, then `pub` enums. Another
+    // file's private enum, or a `pub` enum of a file that is not `use`d, is diagnosed; 0 if none.
     fn lookup(b, c) {
         let f = meta.file_of(b)
         let own = meta.map_get(load64(c), f)
@@ -249,18 +254,18 @@ contract enum {
             let df = meta.map_get(def, 1)
             if meta.uses_file(f, df) == 0 {
                 msg_start(c)
+                msg_str(c, "enum ")
                 msg_q(c, b)
-                msg_str(c, " enum'u ")
+                msg_str(c, " is `pub` in ")
                 msg_file(c, df)
-                msg_str(c, " dosyasında `pub`")
                 let start = load64(c + 32)
-                msg_str(c, "; `use ")
+                msg_str(c, "; add `use ")
                 if msg_module(c, df) {
-                    msg_str(c, "` ekle")
+                    msg_str(c, "`")
                 } else {
-                    // Test dosyası `use` edilemez: ipucu yok.
+                    // A test file cannot be `use`d: no hint.
                     store64(c + 32, start)
-                    msg_str(c, " ama bu dosya onu göremez")
+                    msg_str(c, " but this file cannot see it")
                 }
                 msg_fail(b, c)
             }
@@ -268,18 +273,19 @@ contract enum {
         }
         if meta.map_has(load64(c + 16), b) {
             msg_start(c)
+            msg_str(c, "enum ")
             msg_q(c, b)
-            msg_str(c, " enum'u ")
+            msg_str(c, " is private to ")
             msg_file(c, meta.map_get(load64(c + 16), b))
-            msg_str(c, " dosyasına özel; o dosyada `pub enum ")
+            msg_str(c, "; write `pub enum ")
             msg_name(c, b)
-            msg_str(c, "` yaz")
+            msg_str(c, "` in that file")
             msg_fail(b, c)
         }
         return 0
     }
 
-    // ---- mesaj (`types`'taki yardımcıların eşi) ----
+    // ---- message (twins of the helpers in `types`) ----
 
     fn msg_start(c) {
         store64(c + 32, 0)
@@ -287,7 +293,7 @@ contract enum {
         return 0
     }
 
-    // Dizeyi mesaja ekler (255 baytta keser).
+    // Appends the string to the message (cuts at 255 bytes).
     fn msg_str(c, s) {
         let buf = load64(c + 24)
         let n = load64(c + 32)
@@ -307,7 +313,7 @@ contract enum {
         return 0
     }
 
-    // Adı ters tırnak içinde ekler.
+    // Appends the name in backticks.
     fn msg_q(c, h) {
         msg_str(c, "`")
         msg_name(c, h)
@@ -315,7 +321,7 @@ contract enum {
         return 0
     }
 
-    // Dosyanın yolunu ters tırnak içinde ekler (`src/nesne.erkin`).
+    // Appends the file's path in backticks (`src/object.erkin`).
     fn msg_file(c, f) {
         msg_str(c, "`")
         let n = load64(c + 32)
@@ -324,8 +330,8 @@ contract enum {
         return 0
     }
 
-    // Dosyanın modül adını ekler (`src/nesne.erkin` → `nesne`). Dosya `src/<ad>.erkin`
-    // biçiminde değilse (test dosyası) hiçbir şey eklemez ve 0 döner.
+    // Appends the file's module name (`src/object.erkin` → `object`). If the file is not of the
+    // form `src/<name>.erkin` (a test file), appends nothing and returns 0.
     fn msg_module(c, f) {
         let buf = load64(c + 24)
         let n = load64(c + 32)
@@ -346,7 +352,7 @@ contract enum {
         return 1
     }
 
-    // Sayıyı ondalık ekler (işaretsiz).
+    // Appends the number in decimal (unsigned).
     fn msg_num(c, v) {
         let d[24]
         let i = 23
@@ -363,7 +369,7 @@ contract enum {
         return 0
     }
 
-    // Mesajla teşhis verir (dönmez).
+    // Reports the message as a diagnostic (does not return).
     fn msg_fail(h, c) {
         meta.error(h, load64(c + 24))
         return 0

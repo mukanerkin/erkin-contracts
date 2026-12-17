@@ -1,16 +1,17 @@
 @sys
 use text
 
-// args — program argümanları. uncle `args:"input:a.txt, repeat:5, b"` öğelerini olduğu gibi
-// argv'ye geçirir; adla arama burada yapılır.
-// Gereken kontratlar: types, while, for. `text` modülünü kullanır.
+// args — program arguments. uncle passes the items of `args:"input:a.txt, repeat:5, b"` to argv
+// as they are; lookup by name happens here.
+// Required contracts: types, while, for. Uses the `text` module.
 //
-// İsimli argüman `ad:değer` biçimindedir: `ad` boş olmayan bir tanımlayıcıdır (harf ya da `_`
-// ile başlar, harf, rakam, `_` ile sürer) ve ilk `:`'ya kadar uzanır. Değer ilk `:`'dan sonraki
-// her şeydir (boş olabilir, `:` içerebilir). Bu biçime uymayan her argüman isimsizdir.
-// Aynı ad iki kez verilirse ilki geçerlidir. `argv(0)` (program yolu) sayılmaz.
+// A named argument has the form `name:value`: `name` is a non-empty identifier (starts with a
+// letter or `_`, continues with letters, digits, `_`) and reaches up to the first `:`. The value is
+// everything after the first `:` (it may be empty and may contain `:`). Every argument that does
+// not fit this form is positional. If the same name is given twice, the first one wins. `argv(0)`
+// (the program path) is not counted.
 
-// `name:değer` argümanının değeri; yoksa 0.
+// The value of the `name:value` argument; 0 if absent.
 pub fn arg(name: *u8) -> *u8 {
     let n: u64 = str_len(name)
     if n == 0 {
@@ -18,14 +19,14 @@ pub fn arg(name: *u8) -> *u8 {
     }
     for i in 1..argc() {
         let s: *u8 = argv(i)
-        if ad_uzunlugu(s) == n && mem_eq(s, name, n) {
+        if name_len(s) == n && mem_eq(s, name, n) {
             return s + n + 1
         }
     }
     return 0
 }
 
-// `name:…` argümanı varsa 1 (değeri boş olsa da), yoksa 0.
+// 1 if a `name:…` argument exists (even with an empty value), otherwise 0.
 pub fn arg_has(name: *u8) -> u64 {
     if arg(name) == 0 {
         return 0
@@ -33,40 +34,40 @@ pub fn arg_has(name: *u8) -> u64 {
     return 1
 }
 
-// `i`. isimsiz argüman (0'dan sayılır); yoksa 0.
+// The `i`th positional argument (counted from 0); 0 if absent.
 pub fn arg_pos(i: u64) -> *u8 {
-    let sira: u64 = 0
+    let count: u64 = 0
     for k in 1..argc() {
         let s: *u8 = argv(k)
-        if ad_uzunlugu(s) == 0 {
-            if sira == i {
+        if name_len(s) == 0 {
+            if count == i {
                 return s
             }
-            sira = sira + 1
+            count = count + 1
         }
     }
     return 0
 }
 
-// İsimsiz argüman sayısı.
+// The number of positional arguments.
 pub fn arg_pos_count() -> u64 {
-    let sira: u64 = 0
+    let count: u64 = 0
     for k in 1..argc() {
-        if ad_uzunlugu(argv(k)) == 0 {
-            sira = sira + 1
+        if name_len(argv(k)) == 0 {
+            count = count + 1
         }
     }
-    return sira
+    return count
 }
 
-// `s` isimli argümansa adın uzunluğu (`:`'nın konumu), değilse 0.
-fn ad_uzunlugu(s: *u8) -> u64 {
+// If `s` is a named argument, the length of the name (the position of `:`), otherwise 0.
+fn name_len(s: *u8) -> u64 {
     let c: u8 = s[0]
-    if harf(c) == 0 {
+    if is_letter(c) == 0 {
         return 0
     }
     let i: u64 = 1
-    while harf(s[i]) || (s[i] >= '0' && s[i] <= '9') {
+    while is_letter(s[i]) || (s[i] >= '0' && s[i] <= '9') {
         i = i + 1
     }
     if s[i] == ':' {
@@ -75,7 +76,7 @@ fn ad_uzunlugu(s: *u8) -> u64 {
     return 0
 }
 
-// ASCII harf ya da `_` ise 1.
-fn harf(c: u8) -> u64 {
+// 1 for an ASCII letter or `_`.
+fn is_letter(c: u8) -> u64 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
 }
