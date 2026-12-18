@@ -88,7 +88,9 @@ Heap book ports that use this: `tests/books/{c_vector,py_word_counter,rust_log_a
 
 erkin-bootstrap `9e0a451` (2026-12-13) and later for `match`, `enum` and the library. The memory models, containers
 and profiles need the uncle of Stage 2 (profiles, `provides`, `libs`, `meta.before_returns`): the commit
-"Stage 2 complete" and later. The files in this repository started as
+"Stage 2 complete" and later. `dbc` and `lib/memmodel` (function pointers, `meta.line`,
+`meta.source_text`, `aerospace` with `dbc`) need the uncle of Stage 3 (commit "Stage 3 complete" and later). Book ports that use
+them: `tests/books/{ada_state_machine,ada_binary_search,ada_interlocking,rust_plugin}` in erkin-bootstrap. The files in this repository started as
 byte-for-byte copies of `contracts/match.erkin`, `contracts/enum.erkin` and `lib/` at that commit
 (only the title and the test line of `lib/README.md` were adjusted to the new location); since then
 they have been translated to English, which changed comments, private names and diagnostic texts.
