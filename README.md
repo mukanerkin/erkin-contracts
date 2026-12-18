@@ -35,8 +35,12 @@ New official contracts and libraries (HTTP, PostgreSQL, model contracts…) will
 
 ## Installation
 
+The files of `lib/` are the Erkin standard library and **are embedded in the `uncle` binary**: `use math` works with
+no installation. Cloning this repository is needed only for the contracts (`dbc`, `region`, `alloc`), the profiles,
+or to override a library of the binary.
+
 uncle looks for contracts in `$ERKIN_HOME/contracts/<name>.erkin` and for the library in
-`$ERKIN_HOME/lib/<path>.erkin`; without `ERKIN_HOME` it uses `~/.erkin`. This repository has that
+`$ERKIN_HOME/lib/<path>.erkin` (before the embedded copy); without `ERKIN_HOME` it uses `~/.erkin`. This repository has that
 layout, so a clone is enough:
 
 ```bash
@@ -54,7 +58,7 @@ To update, run `git pull` in the clone.
 
 Contract search order: the project's `src/contracts/`, then `$ERKIN_HOME/contracts`, then uncle's
 install directory (`$UNCLE_CONTRACTS_DIR`). Library search order: the project's `src/`, then
-`$ERKIN_HOME/lib`, then `$UNCLE_LIB_DIR`. The first match wins, so a project can shadow a package
+`$ERKIN_HOME/lib`, then `$UNCLE_LIB_DIR`, then the copy embedded in uncle. The first match wins, so a project can shadow a package
 here with its own copy.
 
 ## Memory, containers and profiles
