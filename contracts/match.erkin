@@ -189,6 +189,10 @@ contract match {
                 return 0
             }
         }
+        if k == 34 {
+            meta.error(pat, "E0081: a float literal is not allowed in a `match` pattern; a pattern is an integer, a character constant, `-integer`, a `const` name or `Enum.Member`")
+            return 0
+        }
         meta.error(pat, "a `match` pattern must be constant: an integer, a character constant, `-integer`, a `const` name or `Enum.Member`")
         return 0
     }
