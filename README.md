@@ -28,6 +28,10 @@ and none of it is imposed: a project uses a package only by listing it in `confi
 | `lib/args.erkin` | named and positional arguments |
 | `lib/rand.erkin` | seed and PRNG (xorshift64*) |
 | `lib/time.erkin` | clocks |
+| `lib/math.erkin` | `f64` maths in pure Erkin (fdlibm): `sqrt floor ceil trunc fmod sin cos tan atan atan2 exp log tanh pow_int`, `PI`; at most 1 ulp, same bits on both targets |
+| `lib/fmt_f64.erkin` | exact fixed-point text of an `f64`: `f64_to_fixed` (= `printf("%.*f")`), `+` flag and width helpers |
+| `lib/mt19937.erkin` | CPython's `random.seed(n)` / `random()` / `uniform(a, b)` (Mersenne Twister) |
+| `lib/decimal.erkin` | exact money: `Dec` = `i64` count of 1/10 000, half-away-from-zero rounding, no floats |
 
 Detailed library documentation: [`lib/README.md`](lib/README.md).
 
@@ -93,7 +97,7 @@ erkin-bootstrap `9e0a451` (2026-12-13) and later for the library. The memory mod
 and profiles need the uncle of Stage 2 (profiles, `provides`, `libs`, `meta.before_returns`): the commit
 "Stage 2 complete" and later. `dbc` and `lib/memmodel` (function pointers, `meta.line`,
 `meta.source_text`, `aerospace` with `dbc`) need the uncle of Stage 3 (commit "Stage 3 complete" and later). Book ports that use
-them: `tests/books/{ada_state_machine,ada_binary_search,ada_interlocking,rust_plugin}` in erkin-bootstrap. The files in this repository started as
+them: `tests/books/{ada_state_machine,ada_binary_search,ada_interlocking,rust_plugin}` in erkin-bootstrap. The float and money libraries (`math`, `fmt_f64`, `mt19937`, `decimal`) need the uncle of Stage 4 (commit "Stage 4 complete: decimals" and later); their book ports are `tests/books/{c_guidance,py_micrograd,go_inventory_decimal}` in erkin-lang. The files in this repository started as
 byte-for-byte copies of `contracts/` and `lib/` at that commit
 (only the title and the test line of `lib/README.md` were adjusted to the new location); since then
 they have been translated to English, which changed comments, private names and diagnostic texts.
