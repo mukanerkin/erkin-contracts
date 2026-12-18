@@ -243,7 +243,7 @@ the state at the 625th output. `lib/rand` (xorshift) is unchanged.
 A `Dec` is an `i64` counting 1/10 000 of a unit (four decimal places): 12.5 is `125000`, the range is
 −922337203685477.5808 … 922337203685477.5807. No `f64` is involved. Rounding is **half away from zero** (0.5 → 1,
 −0.5 → −1, 1.005 at 2 places → 1.01) and happens once, on the exact result. Until user-defined operators exist (step 5)
-money is written with calls: `dec_add(a, b)` instead of `a + b`.
+money is written with calls: `dec_add(a, b)` instead of `a + b`. Scope: today four places and an `i64` range; a chosen scale (8 for satoshi, 18 for wei…) and a wider range (up to `u256`) come with generics in step 5, so the same `decimal` also serves blockchain work, with today's form as the default.
 
 | Function | Meaning |
 |---|---|
