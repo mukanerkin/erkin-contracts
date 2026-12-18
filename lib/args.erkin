@@ -3,7 +3,7 @@ use text
 
 // args — program arguments. uncle passes the items of `args:"input:a.txt, repeat:5, b"` to argv
 // as they are; lookup by name happens here.
-// Required contracts: types, while, for. Uses the `text` module.
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features. Uses the `text` module.
 //
 // A named argument has the form `name:value`: `name` is a non-empty identifier (starts with a
 // letter or `_`, continues with letters, digits, `_`) and reaches up to the first `:`. The value is

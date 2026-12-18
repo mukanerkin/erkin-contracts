@@ -1,7 +1,7 @@
 @sys
 
 // text — strings, memory and number ↔ text.
-// Required contracts: types, while, for (config.erkin: `contracts = [types, while, for]`).
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features.
 //
 // Strings are NUL-terminated byte arrays (`*u8`); lengths are byte counts (`"é"` is two bytes).
 // Every function that writes a buffer puts a NUL at the end and returns the length without the

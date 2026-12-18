@@ -1,10 +1,11 @@
 # erkin-contracts — Erkin's official packages
 
-The official non-core contracts of the [Erkin](https://github.com/mukanerkin/erkin-bootstrap) language
+The official optional contracts, profiles and library of the [Erkin](https://github.com/mukanerkin/erkin-bootstrap) language
 and its library written in Erkin.
 
 Erkin's core stays clean: it holds only what every kind of project needs. The basic loop and
-type contracts (`while`, `for`, `types`) ship with uncle. Everything else lives in this repository
+type features (`while`, `for`, `types`, `match`, `enum`) are core features of uncle since step 4.5: embedded in
+the binary and always on, with no entry in `config.erkin`. Everything else lives in this repository
 and none of it is imposed: a project uses a package only by listing it in `config.erkin`
 (a contract) or by writing `use` (the library).
 
@@ -12,14 +13,12 @@ and none of it is imposed: a project uses a package only by listing it in `confi
 
 | Path | What |
 |---|---|
-| `contracts/enum.erkin` | `enum Color { Red, Green = 10, Blue }` — named integer constants |
-| `contracts/match.erkin` | `match <expr> { … }` — integer matching |
 | `contracts/region.erkin` | `region { … }` — stack-like memory: everything allocated inside is released at the end of the block or at any `return` |
 | `contracts/alloc.erkin` | the manual memory model: `mem_alloc(n)` / `mem_free(p)` outside regions |
 | `contracts/dbc.erkin` | `pre`, `post` (with `result`), `assert`, `invariant` — run-time checked design by contract; a violation names the function, file, line and condition and exits 134 |
 | `lib/mem.erkin` | the allocators behind both: region stack, size-class free lists, `mem_grow` |
 | `lib/memmodel.erkin` | `MemModel { alloc, grow, free }` — a record of function pointers; `mem_use_model(m)` makes the containers allocate through it; ready records `mem_region_model()` / `mem_manual_model()` |
-| `profiles/web.erkin` | `profile = web`: `region` + `types`, `while`, `for` ([docs](profiles/web.md)) |
+| `profiles/web.erkin` | `profile = web`: `region` ([docs](profiles/web.md)) |
 | `profiles/aerospace.erkin` | `profile = aerospace`: `dbc` + no heap allowed ([docs](profiles/aerospace.md)) |
 | `lib/buf.erkin` | `buf_*` — a growable text/byte buffer |
 | `lib/list.erkin` | `list_*` — a growable list of 8-byte items; an out-of-bounds index halts by name |
@@ -86,31 +85,23 @@ Heap book ports that use this: `tests/books/{c_vector,py_word_counter,rust_log_a
 
 ## Compatible uncle version
 
-erkin-bootstrap `9e0a451` (2026-12-13) and later for `match`, `enum` and the library. The memory models, containers
+erkin-bootstrap `9e0a451` (2026-12-13) and later for the library. The memory models, containers
 and profiles need the uncle of Stage 2 (profiles, `provides`, `libs`, `meta.before_returns`): the commit
 "Stage 2 complete" and later. `dbc` and `lib/memmodel` (function pointers, `meta.line`,
 `meta.source_text`, `aerospace` with `dbc`) need the uncle of Stage 3 (commit "Stage 3 complete" and later). Book ports that use
 them: `tests/books/{ada_state_machine,ada_binary_search,ada_interlocking,rust_plugin}` in erkin-bootstrap. The files in this repository started as
-byte-for-byte copies of `contracts/match.erkin`, `contracts/enum.erkin` and `lib/` at that commit
+byte-for-byte copies of `contracts/` and `lib/` at that commit
 (only the title and the test line of `lib/README.md` were adjusted to the new location); since then
 they have been translated to English, which changed comments, private names and diagnostic texts.
 
-The `enum` and `match` contracts say `uses [while]`: `while` ships with uncle.
+Since step 4.5 `enum`, `match`, `types`, `while` and `for` are core features of uncle (embedded in the binary,
+always on): this package no longer ships `match` and `enum`, and a project lists none of the five in
+`config.erkin` (listing one is the diagnostic E0082).
 
-## Usage: order in `config.erkin`
+## Usage: `config.erkin`
 
-A project that uses `enum` and `match` lists them **before** `types`; otherwise `types` takes
-`Name.Member` for a struct field, and uncle reports the order with E0045:
-
-```
-layer = sys
-contracts = [enum, match, types, while, for]
-```
-
-The library is written at the `@sys` layer with `types`, `while` and `for`; a project that uses it
-lists at least these:
+The library is written at the `@sys` layer; a project that uses it needs only the layer:
 
 ```
 layer = sys
-contracts = [types, while, for]
 ```

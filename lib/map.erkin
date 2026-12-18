@@ -2,7 +2,7 @@
 use mem, memmodel, io, text
 
 // map — a dictionary with text or number keys; iterated in insertion order.
-// Required contracts: types, while, for. Memory comes from the `mem` module (`mem_alloc`, `mem_grow`).
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features. Memory comes from the `mem` module (`mem_alloc`, `mem_grow`).
 //
 // Layout: entries live in an array in insertion order (`ents`); lookup uses a separate
 // open-addressing slot table (`idx`, linear probing). Slot 0 is empty, 1 is a tombstone (deleted),

@@ -1,7 +1,7 @@
 @sys
 
 // time — the monotonic clock and the wall clock (`clock_gettime`).
-// Required contracts: types, while, for.
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features.
 
 // CLOCK_MONOTONIC, nanoseconds. Only differences are meaningful (the starting point is unspecified).
 pub fn now_ns() -> u64 {

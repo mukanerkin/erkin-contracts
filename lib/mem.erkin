@@ -2,8 +2,8 @@
 use text
 
 // mem — the memory models behind `region` and `alloc`.
-// Required contracts: types, while (config.erkin: `contracts = [region, types, while, for]` or
-// `profile = web`). Every function is also reachable by hand with `use mem`.
+// Memory model: `contracts = [region]` or `profile = web` (`types`, `while` and `for` are core features and need no
+// entry in `config.erkin`). Every function is also reachable by hand with `use mem`.
 //
 // Two allocators share one entry point, `mem_alloc`:
 //   * regions   — `mem_region_open` / `mem_region_close` form a stack. Memory is bumped out of

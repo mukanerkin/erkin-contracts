@@ -7,9 +7,9 @@ memory use has to be known when it is built. `profile = aerospace` makes "no hea
 
 ## What it brings
 
-- The `dbc`, `types`, `while` and `for` contracts: design by contract (`pre`, `post`, `assert`, `invariant`),
-  static typing and the loops, nothing that allocates. `dbc` is listed before `types` on purpose: it rewrites
-  the function before `types` checks it.
+- The `dbc` contract: design by contract (`pre`, `post`, `assert`, `invariant`). Static typing and the loops are
+  core features of uncle (always on); `dbc` runs before `types` on purpose: it rewrites the function before
+  `types` checks it.
 
 ## What it forbids
 

@@ -10,7 +10,6 @@ in waves. `profile = web` gives such a project a sensible default in one line.
 - The `region` memory model: `region { … }` takes every `mem_alloc` inside it from one arena and
   releases all of it at the end of the block (or at any `return` inside it). One region per request is
   the intended shape.
-- The `types`, `while` and `for` contracts.
 - The library: `use mem` (the allocator itself), and `use buf`, `use list`, `use map` for the containers,
   which take their memory from the active region.
 

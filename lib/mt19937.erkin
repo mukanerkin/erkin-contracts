@@ -2,7 +2,7 @@
 
 // mt19937 — the Mersenne Twister (Matsumoto and Nishimura, 1998) with CPython's seeding, so that a program that does
 // `random.seed(42)` in Python gets the same sequence from `mt_seed_u32(&m, 42)` here.
-// Required contracts: types, while, for (config.erkin: `contracts = [types, while, for]`).
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features.
 //
 // What is reproduced exactly (checked against CPython 3.12 in crates/uncle/tests/b4_libs.rs):
 //   - `random.seed(n)` for an integer 0 <= n < 2^32: init_by_array with the one-word key [n] (CPython's `seed`

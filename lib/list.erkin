@@ -2,7 +2,7 @@
 use mem, memmodel, io, text
 
 // list — a growing array of 8-byte items (numbers or pointers, via `as u64`).
-// Required contracts: types, while, for. Memory comes from the `mem` module (`mem_alloc`, `mem_grow`).
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features. Memory comes from the `mem` module (`mem_alloc`, `mem_grow`).
 //
 // An out-of-bounds index and `list_pop` on an empty list are not silent: they write the function
 // name and the index to stderr and stop the program with 134. Growth is by doubling; the old block

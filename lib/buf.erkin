@@ -2,7 +2,7 @@
 use mem, memmodel, text
 
 // buf — a growing byte/text buffer.
-// Required contracts: types, while, for. Memory comes from the `mem` module (`mem_alloc`,
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features. Memory comes from the `mem` module (`mem_alloc`,
 // `mem_grow`): the project must select a memory model (`profile = web` or `contracts = [region]`).
 //
 // The content always ends with a NUL: `buf_text` can be passed straight to `print`. The buffer

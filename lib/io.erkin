@@ -2,7 +2,7 @@
 use text
 
 // io — writing to stdout/stderr, numbers and padded output, line-by-line reading, opening files.
-// Required contracts: types, while, for. Uses the `text` module.
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features. Uses the `text` module.
 //
 // Writing functions return the number of bytes written; on a write error, what was written so far.
 

@@ -2,7 +2,7 @@
 use mem
 
 // memmodel — the memory-model record (B3, design §2.4), kept out of `mem` so that a program that only
-// uses `mem` is byte for byte what it was before. Required contracts: types, while, for.
+// uses `mem` is byte for byte what it was before. Needs nothing in `config.erkin`: `types`, `while` and `for` are core features.
 //
 // A memory model is a record of three function pointers. The containers (`list`, `buf`, `map`) allocate
 // through the *active* record: `mem_use_model(m)` selects one; with none selected (the default) they

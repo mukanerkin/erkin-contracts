@@ -3,23 +3,16 @@
 A small library written in Erkin (Step 1, design §3). It enters no project on its own; a file
 that writes `use text` uses it. Module names are file names.
 
-**Required contracts:** every file is written at the `@sys` layer with the `types`, `while` and
-`for` contracts. A project that uses the library lists them in `config.erkin`:
+**Nothing to list in `config.erkin`.** Every file is written at the `@sys` layer with `types`, `while` and `for`;
+since step 4.5 these (and `enum` and `match`) are core features of uncle, always on, so a project that uses the
+library only needs `layer = sys`:
 
 ```
 layer = sys
-contracts = [types, while, for]
 ```
 
-If they are missing, uncle reports E0006/E0052 with a hint.
-
-**With `enum` and `match` (B1.5).** The library does not use `enum`/`match`; a project that uses them in its
-own code lists these contracts **before** `types` (otherwise `types` takes `Name.Member` for a struct field
-and reports the order with E0045):
-
-```
-contracts = [enum, match, types, while, for]
-```
+**With `enum` and `match`.** The library does not use `enum`/`match`; a project may use them in its own code
+without any entry in `config.erkin`. (Before step 4.5 a project had to list `enum, match, types, while, for`.)
 
 In B1.5 the library itself was rewritten only with character constants (`'-'`, `'0'`) and `const`; these
 produce the same binary as literals, so the binaries of projects using the library did not change.

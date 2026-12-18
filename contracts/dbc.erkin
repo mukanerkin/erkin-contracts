@@ -27,7 +27,8 @@
 // `lower` leaves a marker statement `dbc$m(kind, cond, line, len, words…)`. The `program` hook knows
 // the function and the file, so it turns every marker into `if !cond { write the message; exit 134 }`.
 // `post` is moved to the end of the function: every `return e` becomes `result = e; goto <post>`,
-// and the post checks sit after the body, followed by `return result`. List `dbc` before `types`.
+// and the post checks sit after the body, followed by `return result`. It always runs before `types` (a core feature that uncle applies after the listed contracts),
+// so a project lists only `dbc`.
 contract dbc {
     keywords [pre, post, assert, invariant]
     uses [while]

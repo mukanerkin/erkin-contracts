@@ -4,7 +4,7 @@ use io, text
 // decimal — exact fixed-point decimals (money and any exact decimal maths). No floating point anywhere.
 // Scope: today four places and an i64 range; a chosen scale (8 for satoshi, 18 for wei...) and a wider range (up to
 // u256) come with generics in step 5, so the same decimal also serves blockchain work, with today's form as the default.
-// Required contracts: types, while, for (config.erkin: `contracts = [types, while, for]`).
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features.
 //
 // A `Dec` is an `i64` that counts 1/10 000 of a unit (four decimal places, like SQL `money`): 12.5 is 125000. The
 // range is -922337203685477.5808 .. 922337203685477.5807. A plain `i64` is used as the type, so a `Dec` can be stored,

@@ -2,7 +2,7 @@
 
 // fmt_f64 — an `f64` as fixed-point decimal text, byte for byte what C `printf("%.*f")` (glibc) and Python
 // `format(x, ".Nf")` print.
-// Required contracts: types, while, for (config.erkin: `contracts = [types, while, for]`).
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features.
 //
 // The conversion is exact: the binary value m * 2^e is turned into the decimal digits of an integer (a big number in
 // base 10^9: m * 2^e for e >= 0, m * 5^-e with the decimal point moved -e places for e < 0), then rounded to the

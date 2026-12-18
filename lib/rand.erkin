@@ -1,7 +1,7 @@
 @sys
 
 // rand — a seed from the operating system and a small PRNG (xorshift64*, Vigna 2014).
-// Required contracts: types, while, for.
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features.
 //
 // Not cryptographic: meant for games, simulations, shuffling.
 

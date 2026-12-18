@@ -1,7 +1,7 @@
 @sys
 
 // math — binary64 maths in pure Erkin: no libm, no x87, no external code.
-// Required contracts: types, while, for (config.erkin: `contracts = [types, while, for]`).
+// Needs nothing in `config.erkin`: `types`, `while` and `for` are core features.
 //
 // The algorithms are the classic fdlibm ones (Sun Microsystems, 1993; the same family glibc's older routines and
 // most BSD libms are built on), written out in Erkin with the `f64` type. Every operation is one IEEE binary64
