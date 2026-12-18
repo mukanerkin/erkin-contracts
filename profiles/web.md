@@ -18,6 +18,23 @@ in waves. `profile = web` gives such a project a sensible default in one line.
 Nothing. (Allocating outside a region halts with exit code 134 and a named message, unless you add the
 `alloc` contract.)
 
+## Keys a profile file may use
+
+`profile <name> { … }` takes any of these, each at most once; `target`, `layer` and `memory` are defaults that
+`config.erkin` (and `with`) override.
+
+| Key | Meaning |
+|---|---|
+| `contracts [a, b]` | contracts the project gets, before its own `contracts` list |
+| `forbid [heap]` | capabilities no contract in the project may provide; nothing can override this (E0074) |
+| `target <name>` | default target: `x86_64-linux-elf` or `vm` |
+| `layer <name>` | default layer: `metal`, `sys`, `app`, `script` |
+| `memory <name>` | memory model: `region` or `alloc` (the same as listing that contract) |
+| `rules []` | rule sets; only the empty list is accepted for now (E0088) |
+
+This profile is embedded in `uncle`: it works with no profile file anywhere, and a `src/profiles/web.erkin` in your
+project shadows it.
+
 ## Example
 
 `src/config.erkin`:
