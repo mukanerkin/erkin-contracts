@@ -1,0 +1,335 @@
+@sys
+use io, text
+
+// decimal — exact fixed-point money. No floating point anywhere.
+// Required contracts: types, while, for (config.erkin: `contracts = [types, while, for]`).
+//
+// A `Dec` is an `i64` that counts 1/10 000 of a unit (four decimal places, like SQL `money`): 12.5 is 125000. The
+// range is -922337203685477.5808 .. 922337203685477.5807. A plain `i64` is used as the type, so a `Dec` can be stored,
+// passed and compared like any integer; only the functions below know what it means.
+//
+// Rounding is HALF AWAY FROM ZERO everywhere (the commercial rule): 0.5 -> 1, -0.5 -> -1, 1.005 at 2 places -> 1.01.
+// It is applied in `dec_mul`, `dec_div`, `dec_round` and in `dec_to_str` with fewer than 4 places, and always once,
+// on the exact result: `dec_mul` builds the full 128-bit product and `dec_div` the exact quotient, so no
+// intermediate result is rounded or truncated.
+//
+// Errors that cannot be repaired stop the program, as memory misuse does: `decimal error: <op> overflow` or
+// `decimal error: div division by zero` on stderr and exit 134. `<op>` is add, sub, mul, div or round. A `places`
+// argument above 4 is a program bug and stops the same way (`decimal error: round places out of range`, and `to_str`).
+// `dec_parse` is the exception: it reads outside data, so it returns an error code instead of stopping.
+//
+// Private helpers start with `dm_`.
+
+const DM_ONE = 10000
+
+// Writes `decimal error: <op> <what>` and stops with 134.
+fn dm_stop(op: *u8, what: *u8) -> u64 {
+    eprint("decimal error: ")
+    eprint(op)
+    eprint(" ")
+    eprint(what)
+    eprint("\n")
+    syscall(231, 134)
+    return 0
+}
+
+// 10^(4 - places): the size of one unit of the last printed place, in Dec counts.
+fn dm_unit(places: u64) -> u64 {
+    let u: u64 = 1
+    let i: u64 = places
+    while i < 4 {
+        u = u * 10
+        i = i + 1
+    }
+    return u
+}
+
+// The magnitude of `v` as u64 (|i64::MIN| = 2^63 fits).
+fn dm_mag(v: i64) -> u64 {
+    if v < 0 {
+        return 0 - (v as u64)
+    }
+    return v as u64
+}
+
+// A magnitude and a sign as a Dec; stops with `<op> overflow` if it does not fit (a magnitude of 2^63 is fine
+// when negative).
+fn dm_make(m: u64, neg: u64, op: *u8) -> i64 {
+    if neg == 1 {
+        if m > 9223372036854775808 {
+            dm_stop(op, "overflow")
+        }
+        return (0 - m) as i64
+    }
+    if m > 9223372036854775807 {
+        dm_stop(op, "overflow")
+    }
+    return m as i64
+}
+
+// The high 64 bits of the 128-bit product a * b (the low 64 bits are the wrapping `a * b`).
+fn dm_mulhi(a: u64, b: u64) -> u64 {
+    let m: u64 = 0xFFFFFFFF
+    let a0: u64 = a & m
+    let a1: u64 = a >> 32
+    let b0: u64 = b & m
+    let b1: u64 = b >> 32
+    let p00: u64 = a0 * b0
+    let p01: u64 = a0 * b1
+    let p10: u64 = a1 * b0
+    let p11: u64 = a1 * b1
+    let mid: u64 = (p00 >> 32) + (p01 & m) + (p10 & m)
+    return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32)
+}
+
+// m rounded to a multiple of `unit`, half away from zero (on the magnitude). m <= 2^63 and unit <= 10^4, so no wrap.
+fn dm_round_mag(m: u64, unit: u64) -> u64 {
+    let r: u64 = m % unit
+    let q: u64 = m - r
+    if r * 2 >= unit {
+        q = q + unit
+    }
+    return q
+}
+
+pub fn dec_add(a: i64, b: i64) -> i64 {
+    let r: i64 = ((a as u64) + (b as u64)) as i64
+    // overflow: both operands have the same sign and the result has another
+    if (a < 0) == (b < 0) && (r < 0) != (a < 0) {
+        dm_stop("add", "overflow")
+    }
+    return r
+}
+
+pub fn dec_sub(a: i64, b: i64) -> i64 {
+    let r: i64 = ((a as u64) - (b as u64)) as i64
+    // overflow: the operands have different signs and the result has the sign of b
+    if (a < 0) != (b < 0) && (r < 0) != (a < 0) {
+        dm_stop("sub", "overflow")
+    }
+    return r
+}
+
+// a * b / 10000, rounded once, half away from zero.
+pub fn dec_mul(a: i64, b: i64) -> i64 {
+    let neg: u64 = 0
+    if (a < 0) != (b < 0) {
+        neg = 1
+    }
+    let ma: u64 = dm_mag(a)
+    let mb: u64 = dm_mag(b)
+    let hi: u64 = dm_mulhi(ma, mb)
+    let lo: u64 = ma * mb
+    // 128-bit / 10000 by long division over four 32-bit limbs (remainder * 2^32 + limb < 10000 * 2^32, fits).
+    let limb: u64 = hi >> 32
+    let q3: u64 = limb / DM_ONE
+    let r: u64 = limb % DM_ONE
+    limb = r * 4294967296 + (hi & 0xFFFFFFFF)
+    let q2: u64 = limb / DM_ONE
+    r = limb % DM_ONE
+    limb = r * 4294967296 + (lo >> 32)
+    let q1: u64 = limb / DM_ONE
+    r = limb % DM_ONE
+    limb = r * 4294967296 + (lo & 0xFFFFFFFF)
+    let q0: u64 = limb / DM_ONE
+    r = limb % DM_ONE
+    if q3 != 0 || q2 != 0 {
+        dm_stop("mul", "overflow")
+    }
+    let q: u64 = (q1 << 32) | q0
+    // q > 2^63 cannot be saved by the rounding below, and it keeps q + 1 from wrapping
+    if q > 9223372036854775808 {
+        dm_stop("mul", "overflow")
+    }
+    if r * 2 >= DM_ONE {
+        q = q + 1
+    }
+    return dm_make(q, neg, "mul")
+}
+
+// a * 10000 / b, rounded once, half away from zero.
+pub fn dec_div(a: i64, b: i64) -> i64 {
+    if b == 0 {
+        dm_stop("div", "division by zero")
+    }
+    let neg: u64 = 0
+    if (a < 0) != (b < 0) {
+        neg = 1
+    }
+    let ma: u64 = dm_mag(a)
+    let mb: u64 = dm_mag(b)
+    // the numerator ma * 10000 as hi:lo (below 2^77), divided bit by bit: the remainder stays below mb <= 2^63
+    let hi: u64 = dm_mulhi(ma, DM_ONE)
+    let lo: u64 = ma * DM_ONE
+    let rem: u64 = 0
+    let q: u64 = 0
+    let big: u64 = 0
+    let i: u64 = 128
+    while i > 0 {
+        i = i - 1
+        let bit: u64 = 0
+        if i >= 64 {
+            bit = (hi >> (i - 64)) & 1
+        } else {
+            bit = (lo >> i) & 1
+        }
+        rem = (rem << 1) | bit
+        if rem >= mb {
+            rem = rem - mb
+            if i >= 64 {
+                big = 1
+            } else {
+                q = q | (1 << i)
+            }
+        }
+    }
+    if big == 1 || q > 9223372036854775808 {
+        dm_stop("div", "overflow")
+    }
+    // rem < mb <= 2^63, so rem * 2 fits; a tie rounds away from zero
+    if rem * 2 >= mb {
+        q = q + 1
+    }
+    return dm_make(q, neg, "div")
+}
+
+// -1, 0 or 1.
+pub fn dec_cmp(a: i64, b: i64) -> i64 {
+    if a < b {
+        return 0 - 1
+    }
+    if a > b {
+        return 1
+    }
+    return 0
+}
+
+// `d` rounded to `places` decimal places (0..4), half away from zero; the result is still a Dec (12.3456 at 2 places
+// is 12.3500).
+pub fn dec_round(d: i64, places: u64) -> i64 {
+    if places > 4 {
+        dm_stop("round", "places out of range")
+    }
+    let neg: u64 = 0
+    if d < 0 {
+        neg = 1
+    }
+    return dm_make(dm_round_mag(dm_mag(d), dm_unit(places)), neg, "round")
+}
+
+// Writes `d` rounded to `places` decimal places (0..4) as text: `-12.50`, `0.3000`, `7` (no point for 0 places). There
+// is no "-0": a value that rounds to zero prints without a sign. Returns the length without the NUL; buf >= 24 bytes
+// (sign + 15 digits + point + 4 places + NUL). Rounding up never overflows here: the text of 922337203685477.5807
+// at 0 places is `922337203685478`.
+pub fn dec_to_str(d: i64, places: u64, buf: *u8) -> u64 {
+    if places > 4 {
+        dm_stop("to_str", "places out of range")
+    }
+    let unit: u64 = dm_unit(places)
+    let m: u64 = dm_round_mag(dm_mag(d), unit)
+    let n: u64 = 0
+    if d < 0 && m != 0 {
+        buf[0] = '-'
+        n = 1
+    }
+    n = n + u64_to_dec(m / DM_ONE, buf + n)
+    if places > 0 {
+        buf[n] = '.'
+        n = n + 1
+        // the fraction in `places` digits: (m % 10000) / unit, zero-padded on the left
+        let f: u64 = (m % DM_ONE) / unit
+        let k: u64 = places
+        while k > 0 {
+            k = k - 1
+            buf[n + k] = ('0' + (f % 10)) as u8
+            f = f / 10
+        }
+        n = n + places
+    }
+    buf[n] = 0
+    return n
+}
+
+// Reads the first `n` bytes of `s` as `[-]digits[.digits]` with at most 4 decimals, and stores the Dec in `*out`.
+// Returns 0 on success; otherwise `*out` is untouched and the code is
+//   1  no digits at all (empty, or only a sign)
+//   2  malformed: a character that is not a digit, `+`, a point without digits before or after it, a second point,
+//      spaces, a comma (`1,5`), an exponent
+//   3  more than 4 decimals (`1.23456`); extra zeros count too
+//   4  out of range (outside -922337203685477.5808 .. 922337203685477.5807)
+// Structure is checked before range, so "99999999999999999999x" is 2, not 4. Leading zeros are fine.
+pub fn dec_parse(s: *u8, n: u64, out: *i64) -> u64 {
+    let i: u64 = 0
+    let neg: u64 = 0
+    if n > 0 && s[0] == '-' {
+        neg = 1
+        i = 1
+    }
+    if i == n {
+        return 1
+    }
+    let limit: u64 = 9223372036854775807
+    if neg == 1 {
+        limit = 9223372036854775808
+    }
+    let m: u64 = 0
+    let ovf: u64 = 0
+    let int_digits: u64 = 0
+    let frac: u64 = 0
+    let point: u64 = 0
+    while i < n {
+        let c: u64 = s[i] as u64
+        if c == '.' {
+            if point == 1 || int_digits == 0 {
+                return 2
+            }
+            point = 1
+        } else if c >= '0' && c <= '9' {
+            if point == 1 {
+                frac = frac + 1
+            } else {
+                int_digits = int_digits + 1
+            }
+            let dg: u64 = c - '0'
+            // m * 10 + dg <= limit  <=>  m <= (limit - dg) / 10
+            if m > (limit - dg) / 10 {
+                ovf = 1
+            } else {
+                m = m * 10 + dg
+            }
+        } else {
+            return 2
+        }
+        i = i + 1
+    }
+    if int_digits == 0 {
+        return 1
+    }
+    if point == 1 && frac == 0 {
+        return 2
+    }
+    if frac > 4 {
+        return 3
+    }
+    if ovf == 1 {
+        return 4
+    }
+    // scale up to four decimals
+    let k: u64 = frac
+    while k < 4 {
+        if m > limit / 10 {
+            return 4
+        }
+        m = m * 10
+        k = k + 1
+    }
+    if m > limit {
+        return 4
+    }
+    if neg == 1 {
+        out[0] = (0 - m) as i64
+    } else {
+        out[0] = m as i64
+    }
+    return 0
+}

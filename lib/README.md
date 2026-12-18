@@ -238,6 +238,29 @@ for a NaN whose sign bit is set, such as `0.0 / 0.0` on x86). No `f64` arithmeti
 `random.seed(42); random.random()` gives 0.6394267984578837 here too, and so do the next values, across the refill of
 the state at the 625th output. `lib/rand` (xorshift) is unchanged.
 
+## `decimal` — exact money (`use io, text`; B4)
+
+A `Dec` is an `i64` counting 1/10 000 of a unit (four decimal places): 12.5 is `125000`, the range is
+−922337203685477.5808 … 922337203685477.5807. No `f64` is involved. Rounding is **half away from zero** (0.5 → 1,
+−0.5 → −1, 1.005 at 2 places → 1.01) and happens once, on the exact result. Until user-defined operators exist (step 5)
+money is written with calls: `dec_add(a, b)` instead of `a + b`.
+
+| Function | Meaning |
+|---|---|
+| `dec_parse(s: *u8, n: u64, out: *i64) -> u64` | reads the first `n` bytes as `[-]digits[.digits]` (at most 4 decimals); 0 and `out[0]` set, or an error code and `out` untouched: **1** no digits (empty, `-`), **2** malformed (`1,5`, `.5`, `1.`, `+5`, spaces, `1e3`, a second point), **3** more than 4 decimals (`1.23456`), **4** out of range |
+| `dec_to_str(d: i64, places: u64, buf: *u8) -> u64` | text with `places` (0..4) decimals, rounded half away from zero: `-12.50`, `0.3000`, `7` (no point at 0). A value that rounds to zero has no sign (`0.00`, never `-0.00`). Length without the NUL; buf ≥ 24 |
+| `dec_add(a, b)`, `dec_sub(a, b)` `-> i64` | exact; overflow stops the program |
+| `dec_mul(a, b) -> i64` | `a * b / 10000`: 128-bit product, rounded once |
+| `dec_div(a, b) -> i64` | `a * 10000 / b`: exact quotient, rounded once; `b = 0` stops the program |
+| `dec_cmp(a, b) -> i64` | −1, 0 or 1 |
+| `dec_round(d: i64, places: u64) -> i64` | `d` rounded to `places` (0..4) decimals; still a `Dec` (12.3456 at 2 places is 12.3500); overflow if rounding up leaves the range |
+
+Stopping means `decimal error: <op> overflow` (`add sub mul div round`) or `decimal error: div division by zero` on
+stderr and exit 134, on both targets. A `places` above 4 is a program bug and stops the same way
+(`decimal error: round places out of range`, `decimal error: to_str places out of range`). `dec_parse` only returns a
+code, because its input comes from outside. Example: `dec_to_str(dec_mul(price, rate), 2, &buf)` for `2.50 × 0.18`
+prints `0.45`. Tests: `crates/uncle/tests/b4_decimal.rs` (expected values from Python's `decimal`, `ROUND_HALF_UP`).
+
 ## Example
 
 ```
