@@ -19,6 +19,9 @@ and none of it is imposed: a project uses a package only by listing it in `confi
 | `lib/mem.erkin` | the allocators behind both: region stack, size-class free lists, `mem_grow` |
 | `profiles/web.erkin` | `profile = web`: `region` + `types`, `while`, `for` ([docs](profiles/web.md)) |
 | `profiles/aerospace.erkin` | `profile = aerospace`: no heap allowed ([docs](profiles/aerospace.md)) |
+| `lib/buf.erkin` | `buf_*` — a growable text/byte buffer |
+| `lib/list.erkin` | `list_*` — a growable list of 8-byte items; an out-of-bounds index halts by name |
+| `lib/map.erkin` | `map_*` — a dictionary with text or number keys, insertion order, SipHash-1-3 with a random key |
 | `lib/text.erkin` | strings, memory, number ↔ text |
 | `lib/io.erkin` | writing, reading lines, files |
 | `lib/args.erkin` | named and positional arguments |
@@ -53,9 +56,37 @@ install directory (`$UNCLE_CONTRACTS_DIR`). Library search order: the project's 
 `$ERKIN_HOME/lib`, then `$UNCLE_LIB_DIR`. The first match wins, so a project can shadow a package
 here with its own copy.
 
+## Memory, containers and profiles
+
+The containers take their memory from `lib/mem`, so a project needs a memory model: the simplest is
+`profile = web` (it brings `region`), or list `region` and/or `alloc` in `contracts`:
+
+```
+layer = sys
+profile = web
+```
+
+```
+use mem, buf, list, map
+
+fn handle() -> u64 {
+    region {
+        let headers = map_new()
+        map_set(headers, "Host", "example.org")
+    }                      // everything allocated inside is released here
+    return 0
+}
+```
+
+Without a memory model the first allocation halts the program (exit 134) with a message naming `mem_alloc`.
+Profile pages: [`profiles/web.md`](profiles/web.md), [`profiles/aerospace.md`](profiles/aerospace.md).
+Heap book ports that use this: `tests/books/{c_vektor,py_kelime_sayaci,rust_log_analiz}` in erkin-bootstrap.
+
 ## Compatible uncle version
 
-erkin-bootstrap `9e0a451` (2026-12-13) and later. The files in this repository started as
+erkin-bootstrap `9e0a451` (2026-12-13) and later for `match`, `enum` and the library. The memory models, containers
+and profiles need the uncle of Stage 2 (profiles, `provides`, `libs`, `meta.before_returns`): the commit
+"Stage 2 complete" and later. The files in this repository started as
 byte-for-byte copies of `contracts/match.erkin`, `contracts/enum.erkin` and `lib/` at that commit
 (only the title and the test line of `lib/README.md` were adjusted to the new location); since then
 they have been translated to English, which changed comments, private names and diagnostic texts.
