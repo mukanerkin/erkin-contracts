@@ -1,0 +1,79 @@
+@sys
+use mem
+
+// memmodel — the memory-model record (B3, design §2.4), kept out of `mem` so that a program that only
+// uses `mem` is byte for byte what it was before. Required contracts: types, while, for.
+//
+// A memory model is a record of three function pointers. The containers (`list`, `buf`, `map`) allocate
+// through the *active* record: `mem_use_model(m)` selects one; with none selected (the default) they
+// call `mem_alloc` / `mem_grow`, exactly as before. `region` and `alloc` each have a ready record
+// (`mem_region_model()`, `mem_manual_model()`); a program's own allocator is a `MemModel` it fills
+// with `&f` and hands to `mem_use_model`. A program that wants a model writes `use memmodel`.
+//
+//   alloc(n)            -> n zeroed bytes, 8-aligned
+//   grow(p, old, new)   -> a block of `new` bytes holding the first min(old, new) bytes of `p`;
+//                          p == 0 is alloc(new); the old block is the model's to release or leave
+//   free(p)             -> 0; the model's own release of one block (a region model does nothing)
+
+pub struct MemModel {
+    alloc: fn(u64) -> *u8,
+    grow: fn(*u8, u64, u64) -> *u8,
+    free: fn(*u8) -> u64
+}
+
+// [0] the active record (0 = none: the default calls above); [8 .. 32) the region record; [32 .. 56) the manual one.
+static mem_models[64]
+
+// Selects `m` as the memory model of the containers; `mem_use_model(0)` goes back to the default.
+pub fn mem_use_model(m: *MemModel) -> u64 {
+    store64(mem_models as u64, m as u64)
+    return 0
+}
+
+// The containers' entry points: the active record, else the default functions.
+pub fn mem_model_alloc(n: u64) -> *u8 {
+    let m: *MemModel = load64(mem_models as u64) as *MemModel
+    if m == 0 {
+        return mem_alloc(n)
+    }
+    return call(m.alloc, n)
+}
+
+pub fn mem_model_grow(p: *u8, old_n: u64, new_n: u64) -> *u8 {
+    let m: *MemModel = load64(mem_models as u64) as *MemModel
+    if m == 0 {
+        return mem_grow(p, old_n, new_n)
+    }
+    return call(m.grow, p, old_n, new_n)
+}
+
+pub fn mem_model_free(p: *u8) -> u64 {
+    let m: *MemModel = load64(mem_models as u64) as *MemModel
+    if m == 0 {
+        return mem_free(p)
+    }
+    return call(m.free, p)
+}
+
+// The region model: memory comes from the innermost open region (`mem_alloc` takes from it) and goes back
+// when the region closes, so `free` does nothing.
+fn region_model_free(p: *u8) -> u64 {
+    return 0
+}
+
+pub fn mem_region_model() -> *MemModel {
+    let m: *MemModel = (mem_models as u64 + 8) as *MemModel
+    m.alloc = &mem_alloc
+    m.grow = &mem_grow
+    m.free = &region_model_free
+    return m
+}
+
+// The manual model (the `alloc` contract): size-class free lists; `mem_free` gives blocks back.
+pub fn mem_manual_model() -> *MemModel {
+    let m: *MemModel = (mem_models as u64 + 32) as *MemModel
+    m.alloc = &mem_alloc
+    m.grow = &mem_grow
+    m.free = &mem_free
+    return m
+}

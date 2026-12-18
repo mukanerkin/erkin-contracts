@@ -1,5 +1,5 @@
 @sys
-use mem, io, text
+use mem, memmodel, io, text
 
 // map — a dictionary with text or number keys; iterated in insertion order.
 // Required contracts: types, while, for. Memory comes from the `mem` module (`mem_alloc`, `mem_grow`).
@@ -151,13 +151,13 @@ fn map_hash_num(m: *Map, k: u64) -> u64 {
 // An empty dictionary.
 pub fn map_new() -> *Map {
     map_ensure_key()
-    let m: *Map = mem_alloc(MAP_SIZE) as *Map
+    let m: *Map = mem_model_alloc(MAP_SIZE) as *Map
     m.cap_ent = 8
-    m.ents = mem_alloc(8 * ENT_SIZE) as *MapEnt
+    m.ents = mem_model_alloc(8 * ENT_SIZE) as *MapEnt
     m.n_ent = 0
     m.live = 0
     m.nslot = 16
-    m.idx = mem_alloc(16 * 8) as *u64
+    m.idx = mem_model_alloc(16 * 8) as *u64
     m.used = 0
     m.k0 = sip_k0
     m.k1 = sip_k1
@@ -227,7 +227,7 @@ fn map_rebuild(m: *Map) -> u64 {
         new_cap = new_cap * 2
     }
     if new_cap != m.nslot {
-        m.idx = mem_grow(m.idx as *u8, m.nslot * 8, new_cap * 8) as *u64
+        m.idx = mem_model_grow(m.idx as *u8, m.nslot * 8, new_cap * 8) as *u64
         m.nslot = new_cap
     }
     mem_set(m.idx as *u8, 0, m.nslot * 8)
@@ -252,7 +252,7 @@ fn map_put(m: *Map, kind: u64, key: u64, h: u64, v: u64) -> u64 {
         }
         if m.n_ent == m.cap_ent {
             let new_cap: u64 = m.cap_ent * 2
-            m.ents = mem_grow(m.ents as *u8, m.cap_ent * ENT_SIZE, new_cap * ENT_SIZE) as *MapEnt
+            m.ents = mem_model_grow(m.ents as *u8, m.cap_ent * ENT_SIZE, new_cap * ENT_SIZE) as *MapEnt
             m.cap_ent = new_cap
         }
     }
@@ -262,7 +262,7 @@ fn map_put(m: *Map, kind: u64, key: u64, h: u64, v: u64) -> u64 {
     let k: u64 = key
     if kind == MAP_TEXT {
         let n: u64 = str_len(key as *u8)
-        let c: *u8 = mem_alloc(n + 1)
+        let c: *u8 = mem_model_alloc(n + 1)
         mem_copy(c, key as *u8, n + 1)
         k = c as u64
     }

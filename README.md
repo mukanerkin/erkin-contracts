@@ -16,9 +16,11 @@ and none of it is imposed: a project uses a package only by listing it in `confi
 | `contracts/match.erkin` | `match <expr> { … }` — integer matching |
 | `contracts/region.erkin` | `region { … }` — stack-like memory: everything allocated inside is released at the end of the block or at any `return` |
 | `contracts/alloc.erkin` | the manual memory model: `mem_alloc(n)` / `mem_free(p)` outside regions |
+| `contracts/dbc.erkin` | `pre`, `post` (with `result`), `assert`, `invariant` — run-time checked design by contract; a violation names the function, file, line and condition and exits 134 |
 | `lib/mem.erkin` | the allocators behind both: region stack, size-class free lists, `mem_grow` |
+| `lib/memmodel.erkin` | `MemModel { alloc, grow, free }` — a record of function pointers; `mem_use_model(m)` makes the containers allocate through it; ready records `mem_region_model()` / `mem_manual_model()` |
 | `profiles/web.erkin` | `profile = web`: `region` + `types`, `while`, `for` ([docs](profiles/web.md)) |
-| `profiles/aerospace.erkin` | `profile = aerospace`: no heap allowed ([docs](profiles/aerospace.md)) |
+| `profiles/aerospace.erkin` | `profile = aerospace`: `dbc` + no heap allowed ([docs](profiles/aerospace.md)) |
 | `lib/buf.erkin` | `buf_*` — a growable text/byte buffer |
 | `lib/list.erkin` | `list_*` — a growable list of 8-byte items; an out-of-bounds index halts by name |
 | `lib/map.erkin` | `map_*` — a dictionary with text or number keys, insertion order, SipHash-1-3 with a random key |

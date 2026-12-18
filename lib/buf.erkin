@@ -1,5 +1,5 @@
 @sys
-use mem, text
+use mem, memmodel, text
 
 // buf — a growing byte/text buffer.
 // Required contracts: types, while, for. Memory comes from the `mem` module (`mem_alloc`,
@@ -20,8 +20,8 @@ const BUF_INITIAL = 16
 
 // An empty buffer (the text "").
 pub fn buf_new() -> *Buf {
-    let b: *Buf = mem_alloc(24) as *Buf
-    b.p = mem_alloc(BUF_INITIAL)
+    let b: *Buf = mem_model_alloc(24) as *Buf
+    b.p = mem_model_alloc(BUF_INITIAL)
     b.n = 0
     b.cap = BUF_INITIAL
     return b
@@ -36,7 +36,7 @@ fn buf_reserve(b: *Buf, n: u64) -> u64 {
     while new_cap < n + 1 {
         new_cap = new_cap * 2
     }
-    b.p = mem_grow(b.p, b.cap, new_cap)
+    b.p = mem_model_grow(b.p, b.cap, new_cap)
     b.cap = new_cap
     return 0
 }

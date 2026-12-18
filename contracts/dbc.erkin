@@ -1,0 +1,427 @@
+@metal
+
+// `dbc` — design by contract, run-time checked (Stage 3, design §2.3). Four statement words:
+//
+//   fn find(a: *u64, n: u64, x: u64) -> u64 {
+//       pre n > 0                        // on entry, in the order written
+//       post result == n || a[result] == x   // before every return and on falling off the end
+//       ...
+//       while i < n {
+//           invariant i <= n             // checked where it stands, on every iteration
+//           ...
+//       }
+//       assert i == n                    // checked where it stands
+//   }
+//
+// `pre` and `post` must come at the very start of the function body (E0078). Inside `post`, `result`
+// is the value being returned; a function with no result cannot use it, and a local or parameter
+// named `result` would hide it (E0079). The code is written at the start of the message of the
+// contract's own error (the engine reports contract errors as E0045).
+//
+// A violation writes `contract violation: <pre|post|assert|invariant> failed in <fn> at <file>:<line>:
+// <expression text>` to stderr and exits 134, the same on every target. The text is the source text
+// of the condition, kept so a later prover can read it. `invariant` is checked wherever it stands
+// (it is meant for loop bodies; once `while` is lowered the loop is no longer visible here).
+//
+// How: `parse` reads the word and the condition and packs the condition's source text into words;
+// `lower` leaves a marker statement `dbc$m(kind, cond, line, len, words…)`. The `program` hook knows
+// the function and the file, so it turns every marker into `if !cond { write the message; exit 134 }`.
+// `post` is moved to the end of the function: every `return e` becomes `result = e; goto <post>`,
+// and the post checks sit after the body, followed by `return result`. List `dbc` before `types`.
+contract dbc {
+    keywords [pre, post, assert, invariant]
+    uses [while]
+
+    // Form = [kind, cond, line, len, word…]. kind: 0 pre, 1 post, 2 assert, 3 invariant.
+    parse(cur) {
+        let w[16]
+        meta.source_text(cur, w, 16)
+        let f = meta.list()
+        meta.list_push(f, kind_of(w))
+        let e = meta.parse_expr(cur)
+        meta.list_push(f, e)
+        meta.list_push(f, meta.line(e))
+        let t[256]
+        zero(t, 256)
+        let n = meta.source_text(e, t, 200)
+        meta.list_push(f, n)
+        let k = 0
+        while k * 8 < n {
+            meta.list_push(f, load64(t + k * 8))
+            k = k + 1
+        }
+        return f
+    }
+
+    lower(form) {
+        let args = meta.list()
+        meta.list_push(args, meta.int(meta.list_get(form, 0)))
+        meta.list_push(args, meta.list_get(form, 1))
+        let n = meta.list_len(form)
+        let k = 2
+        while k < n {
+            meta.list_push(args, meta.int(meta.list_get(form, k)))
+            k = k + 1
+        }
+        return meta.expr_stmt(meta.call("dbc$m", args))
+    }
+
+    program(p) {
+        let msg[640]
+        let n = meta.child_count(p)
+        let i = 0
+        while i < n {
+            let d = meta.child(p, i)
+            if meta.kind(d) == 2 {
+                process_fn(d, msg)
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // 0 pre, 1 post, 2 assert, 3 invariant (by the word's first letters).
+    fn kind_of(w) {
+        let c = load8(w)
+        if c == 112 {
+            if load8(w + 1) == 114 {
+                return 0
+            }
+            return 1
+        }
+        if c == 97 {
+            return 2
+        }
+        return 3
+    }
+
+    fn kind_name(k) {
+        if k == 0 {
+            return "pre"
+        }
+        if k == 1 {
+            return "post"
+        }
+        if k == 2 {
+            return "assert"
+        }
+        return "invariant"
+    }
+
+    fn zero(b, n) {
+        let i = 0
+        while i < n {
+            store8(b + i, 0)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // ---- markers ----
+
+    // `dbc$m(...)` as a statement.
+    fn is_marker(s) {
+        if meta.kind(s) == 13 {
+            let c = meta.child(s, 0)
+            return meta.kind(c) == 22 && meta.name_eq(c, "dbc$m")
+        }
+        return 0
+    }
+
+    fn marker_kind(s) {
+        return meta.int_value(meta.child(meta.child(s, 0), 0))
+    }
+
+    fn marker_cond(s) {
+        return meta.child(meta.child(s, 0), 1)
+    }
+
+    // A `pre`/`post` marker.
+    fn is_head(s) {
+        return is_marker(s) && marker_kind(s) < 2
+    }
+
+    // ---- one function ----
+
+    fn process_fn(f, msg) {
+        let body = meta.child(f, 1)
+        let n = meta.child_count(body)
+        let np = 0
+        while np < n && is_head(meta.child(body, np)) {
+            np = np + 1
+        }
+        let i = np
+        while i < n {
+            late(meta.child(body, i))
+            i = i + 1
+        }
+        // Does a `post` exist, does it use `result`, does the function return a value?
+        let has_post = 0
+        let uses_result = 0
+        i = 0
+        while i < np {
+            let m1 = meta.child(body, i)
+            if marker_kind(m1) == 1 {
+                has_post = 1
+                if mentions_result(marker_cond(m1)) {
+                    uses_result = 1
+                }
+            }
+            i = i + 1
+        }
+        let has_result = 0
+        if meta.type_of(f) != 0 || returns_value(body) {
+            has_result = 1
+        }
+        if uses_result {
+            if has_result == 0 {
+                meta.error(f, "E0079: `result` is used in a `post`, but `{name}` has no result")
+            }
+            clash(f, body)
+        }
+        if has_post == 0 {
+            expand_all(body, f, msg)
+            return 0
+        }
+        // `post`: rename `result`, build the checks, redirect the returns, delete the markers.
+        let r = meta.new_name()
+        let post_label = meta.new_label()
+        let tail = meta.block()
+        meta.block_push(tail, meta.label(post_label))
+        i = 0
+        while i < np {
+            let m2 = meta.child(body, i)
+            if marker_kind(m2) == 1 {
+                rename_result(marker_cond(m2), r)
+                meta.block_push(tail, check_block(m2, f, msg))
+            }
+            i = i + 1
+        }
+        if has_result {
+            meta.block_push(tail, meta.return(meta.name(r)))
+        }
+        redirect(body, r, post_label)
+        i = 0
+        while i < np {
+            let m3 = meta.child(body, i)
+            if marker_kind(m3) == 1 {
+                meta.replace(m3, 0)
+            }
+            i = i + 1
+        }
+        expand_all(body, f, msg)
+        let nb = meta.block()
+        if has_result {
+            meta.block_push(nb, meta.let(r, meta.int(0)))
+        }
+        meta.block_push(nb, body)
+        meta.block_push(nb, tail)
+        meta.replace(body, nb)
+        return 0
+    }
+
+    // A `pre`/`post` marker that is not at the start of the body.
+    fn late(h) {
+        if is_head(h) {
+            meta.error(h, "E0078: `pre` and `post` must be the first statements of the function body; this one comes after another statement")
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            late(meta.child(h, i))
+            i = i + 1
+        }
+        return 0
+    }
+
+    fn mentions_result(h) {
+        if meta.kind(h) == 20 && meta.name_eq(h, "result") {
+            return 1
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            if mentions_result(meta.child(h, i)) {
+                return 1
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // A `return` with a value anywhere in the body.
+    fn returns_value(h) {
+        if meta.kind(h) == 12 && meta.child_count(h) == 1 {
+            return 1
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            if returns_value(meta.child(h, i)) {
+                return 1
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // A parameter or a local named `result`.
+    fn clash(f, body) {
+        let ps = meta.child(f, 0)
+        let i = 0
+        while i < meta.child_count(ps) {
+            if meta.name_eq(meta.child(ps, i), "result") {
+                meta.error(f, "E0079: a parameter named `result` hides the value `post` calls `result`")
+            }
+            i = i + 1
+        }
+        clash_local(body)
+        return 0
+    }
+
+    fn clash_local(h) {
+        if (meta.kind(h) == 8 || meta.kind(h) == 9) && meta.name_eq(h, "result") {
+            meta.error(h, "E0079: a local named `result` clashes with `result` in `post`")
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            clash_local(meta.child(h, i))
+            i = i + 1
+        }
+        return 0
+    }
+
+    fn rename_result(h, r) {
+        if meta.kind(h) == 20 && meta.name_eq(h, "result") {
+            meta.replace(h, meta.name(r))
+            return 0
+        }
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            rename_result(meta.child(h, i), r)
+            i = i + 1
+        }
+        return 0
+    }
+
+    // `return e` → `{ r = e; goto post }`; a bare `return` → `goto post`.
+    fn redirect(h, r, lbl) {
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            let c = meta.child(h, i)
+            if meta.kind(c) == 12 {
+                let b = meta.block()
+                if meta.child_count(c) == 1 {
+                    meta.block_push(b, meta.assign(r, meta.child(c, 0)))
+                }
+                meta.block_push(b, meta.goto(lbl))
+                meta.replace(c, b)
+            } else {
+                redirect(c, r, lbl)
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // Every remaining marker (`pre`, `assert`, `invariant`) becomes its check in place.
+    fn expand_all(h, f, msg) {
+        let n = meta.child_count(h)
+        let i = 0
+        while i < n {
+            let c = meta.child(h, i)
+            if is_marker(c) {
+                meta.replace(c, check_block(c, f, msg))
+            } else {
+                expand_all(c, f, msg)
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // `if !cond { <write the message>; exit 134 }` as `if_not_goto`, the message built into a stack buffer.
+    fn check_block(m, f, msg) {
+        let mk = meta.child(m, 0)
+        let kind = meta.int_value(meta.child(mk, 0))
+        let line = meta.int_value(meta.child(mk, 2))
+        let tlen = meta.int_value(meta.child(mk, 3))
+        zero(msg, 640)
+        let off = put(msg, 0, "contract violation: ")
+        off = put(msg, off, kind_name(kind))
+        off = put(msg, off, " failed in ")
+        off = off + meta.name_text(f, msg + off, 100)
+        off = put(msg, off, " at ")
+        let fl = meta.file_text(meta.file_of(f), msg + off, 100)
+        if fl == 0 {
+            // A single-file program has no file table: say so instead of leaving a gap.
+            fl = put(msg, off, "<input>") - off
+        }
+        off = off + fl
+        off = put(msg, off, ":")
+        off = put_dec(msg, off, line)
+        off = put(msg, off, ": ")
+        let k = 0
+        while k * 8 < tlen {
+            store64(msg + off + k * 8, meta.int_value(meta.child(mk, 4 + k)))
+            k = k + 1
+        }
+        off = off + tlen
+        store8(msg + off, 10)
+        off = off + 1
+        let ok = meta.new_label()
+        let buf = meta.new_name()
+        let b = meta.block()
+        // `if_not_goto(x, l)` jumps when x is false: jump past the failure when `cond == 0` is false.
+        meta.block_push(b, meta.if_not_goto(meta.binary("==", meta.child(mk, 1), meta.int(0)), ok))
+        meta.block_push(b, meta.let_buf(buf, (off + 7) & ~7))
+        k = 0
+        while k * 8 < off {
+            meta.block_push(b, meta.store(64, meta.binary("+", meta.name(buf), meta.int(k * 8)), meta.int(load64(msg + k * 8))))
+            k = k + 1
+        }
+        let a1 = meta.list()
+        meta.list_push(a1, meta.int(1))
+        meta.list_push(a1, meta.int(2))
+        meta.list_push(a1, meta.name(buf))
+        meta.list_push(a1, meta.int(off))
+        meta.block_push(b, meta.expr_stmt(meta.call("syscall", a1)))
+        let a2 = meta.list()
+        meta.list_push(a2, meta.int(231))
+        meta.list_push(a2, meta.int(134))
+        meta.block_push(b, meta.expr_stmt(meta.call("syscall", a2)))
+        meta.block_push(b, meta.label(ok))
+        return b
+    }
+
+    // Copies the NUL-terminated `s` to `buf + off`; returns the new offset.
+    fn put(buf, off, s) {
+        let i = 0
+        while load8(s + i) != 0 {
+            store8(buf + off + i, load8(s + i))
+            i = i + 1
+        }
+        return off + i
+    }
+
+    // Writes `v` in decimal; returns the new offset.
+    fn put_dec(buf, off, v) {
+        let digits = 1
+        let t = v
+        while t >= 10 {
+            t = udiv(t, 10)
+            digits = digits + 1
+        }
+        let i = digits
+        t = v
+        while i > 0 {
+            store8(buf + off + i - 1, 48 + urem(t, 10))
+            t = udiv(t, 10)
+            i = i - 1
+        }
+        return off + digits
+    }
+}

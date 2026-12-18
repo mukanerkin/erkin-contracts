@@ -203,3 +203,11 @@ uncle run hello with args:"name:Thomas"
 All functions behave the same on both targets (`x86_64-linux-elf` and `vm`); the system calls they
 use (`read`, `write`, `open`, `close`, `clock_gettime`, `getrandom`) are emulated in the meta-VM.
 Tests: `crates/uncle/tests/b1_lib.rs` in the erkin-bootstrap repository.
+
+## memmodel
+
+`use memmodel` gives `MemModel { alloc: fn(u64) -> *u8, grow: fn(*u8, u64, u64) -> *u8, free: fn(*u8) -> u64 }` and
+`mem_use_model(m)`. `list`, `buf` and `map` allocate through the active record (`mem_model_alloc`/`mem_model_grow`);
+with none selected they call `mem_alloc`/`mem_grow` as before. `mem_region_model()` and `mem_manual_model()` return
+ready records (`free` of the region one does nothing); `mem_use_model(0)` restores the default. It is a separate module
+so that a program using only `mem` stays byte for byte the same.

@@ -1,4 +1,4 @@
 profile aerospace {
-    contracts [types, while, for]
+    contracts [dbc, types, while, for]
     forbid [heap]
 }

@@ -1,5 +1,5 @@
 @sys
-use mem, io, text
+use mem, memmodel, io, text
 
 // list — a growing array of 8-byte items (numbers or pointers, via `as u64`).
 // Required contracts: types, while, for. Memory comes from the `mem` module (`mem_alloc`, `mem_grow`).
@@ -19,8 +19,8 @@ const LIST_INITIAL = 8
 
 // An empty list.
 pub fn list_new() -> *List {
-    let l: *List = mem_alloc(24) as *List
-    l.p = mem_alloc(LIST_INITIAL * 8) as *u64
+    let l: *List = mem_model_alloc(24) as *List
+    l.p = mem_model_alloc(LIST_INITIAL * 8) as *u64
     l.n = 0
     l.cap = LIST_INITIAL
     return l
@@ -45,7 +45,7 @@ fn list_bounds(name: *u8, i: u64, n: u64) -> u64 {
 pub fn list_push(l: *List, v: u64) -> u64 {
     if l.n == l.cap {
         let new_cap: u64 = l.cap * 2
-        l.p = mem_grow(l.p as *u8, l.cap * 8, new_cap * 8) as *u64
+        l.p = mem_model_grow(l.p as *u8, l.cap * 8, new_cap * 8) as *u64
         l.cap = new_cap
     }
     l.p[l.n] = v
