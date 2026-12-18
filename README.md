@@ -80,7 +80,7 @@ fn handle() -> u64 {
 
 Without a memory model the first allocation halts the program (exit 134) with a message naming `mem_alloc`.
 Profile pages: [`profiles/web.md`](profiles/web.md), [`profiles/aerospace.md`](profiles/aerospace.md).
-Heap book ports that use this: `tests/books/{c_vektor,py_kelime_sayaci,rust_log_analiz}` in erkin-bootstrap.
+Heap book ports that use this: `tests/books/{c_vector,py_word_counter,rust_log_analysis}` in erkin-bootstrap.
 
 ## Compatible uncle version
 
