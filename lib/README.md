@@ -176,6 +176,68 @@ for i in 0..map_len(m) {
 
 Tests: `crates/uncle/tests/b2_containers.rs` in the erkin-lang repository.
 
+## `math`, `fmt_f64`, `mt19937` — floating point (B4)
+
+Three libraries for the `f64` type of the `types` contract (core: float literals, `fadd fsub fmul fdiv fsqrt flt fle
+feq itof ftoi`). Each is its own file, so a program that does not `use` it is byte for byte the same binary. Same
+contracts as above (`types, while, for`); all of them give the same bits on `x86_64-linux-elf` and `vm`. Tests:
+`crates/uncle/tests/b4_libs.rs` in the erkin-lang repository (expected values from CPython and glibc, each with the
+command that produced it).
+
+### `math` — pure Erkin, no libm, no x87
+
+The fdlibm algorithms (Sun, 1993) written with the `f64` type. Accuracy is measured against glibc on thousands of
+points per function (random, near multiples of pi/2, subnormals, the whole exp range); "within 1 ulp" is asserted in
+the tests.
+
+| Function | Meaning | Accuracy |
+|---|---|---|
+| `PI` | 3.141592653589793 | exact (the double nearest pi) |
+| `sqrt(x: f64) -> f64` | `fsqrt`; negative gives NaN | correctly rounded |
+| `f64_abs(x)` | absolute value, sign bit cleared (works on NaN) | exact |
+| `floor(x)` `ceil(x)` `trunc(x)` | to an integer; `-0.0` kept for `trunc(-0.5)` `ceil(-0.5)`; inf, NaN, ≥ 2^52 unchanged | exact |
+| `fmod(x, y)` | C `fmod`: remainder with the sign of `x`; `fmod(x, 0)`, `fmod(inf, y)` NaN; `fmod(x, inf) = x` | exact |
+| `sin(x)` `cos(x)` `tan(x)` | radians; NaN for \|x\| ≥ 2^20·pi/2 (≈ 1.65e6), inf and NaN | < 1 ulp (0 or 1 ulp from glibc in the sweeps) |
+| `atan(x)` `atan2(y, x)` | all four quadrants, signed zeros and infinities as in C | < 1 ulp |
+| `exp(x)` | `exp(710) = inf`, `exp(-746) = 0`, subnormal results correctly scaled | < 1 ulp |
+| `log(x)` | `log(0) = -inf`, `log(x < 0)` NaN, subnormals | < 1 ulp |
+| `tanh(x)` | ±1 for \|x\| ≥ 22; through an internal `expm1`, so no cancellation near 0 | < 1 ulp (bit-equal to glibc in the sweep) |
+| `pow_int(x: f64, n: i64)` | xⁿ by repeated squaring; `n < 0` is `1 / x^|n|` (so `2^-1074` is 0: the power overflows first); `n = 0` is 1 | exact when every product is exact (`pow_int(x, 2) == x * x`); else about log2 \|n\| ulp |
+| `f64_to_bits(x: f64) -> u64`, `f64_from_bits(w: u64) -> f64` | the IEEE bits of a double and back | exact |
+
+Argument reduction for `sin cos tan` is Cody-Waite in three parts of pi/2 (good to 151 bits), exact up to
+\|x\| < 2^20·pi/2; beyond that a Payne-Hanek reduction would be needed and the answer is NaN rather than a
+wrong number. Names have no namespace: a project that `use`s `math` cannot define `sin`, `log`, `floor`... itself.
+
+### `fmt_f64` — fixed-point text, exact (`use fmt_f64`)
+
+| Function | Meaning |
+|---|---|
+| `f64_to_fixed(x: f64, digits: u64, buf: *u8) -> u64` | like C `printf("%.*f", digits, x)` and Python `format(x, ".Nf")`; buf ≥ digits + 330 |
+| `f64_to_fixed_plus(x, digits, buf) -> u64` | the `+` flag, `%+.*f`: `+0.500`, `-0.500`, `+inf`, `+nan` |
+| `f64_pad_left(buf: *u8, n: u64, width: u64) -> u64` | right-aligns the n bytes of text in `buf` to `width` with spaces, in place; a longer text is left alone; returns the new length; buf ≥ max(n, width) + 1 |
+| `f64_fmt(x, digits, width, plus, buf) -> u64` | `%[+]W.Nf`: `plus = 1` for the flag, `width = 0` for none |
+
+The result is NUL-terminated and the return value is its length without the NUL. The conversion is **exact**: the
+binary value is expanded to decimal digits in a base-10⁹ big number and rounded to `digits` places with ties to
+even on the exact digits, so `0.125` with 2 places is `0.12` and `2.675` is `2.67`. Also exactly as C and Python:
+`-0.00` for a negative number that rounds to zero, `inf`, `-inf`, no decimal point when `digits = 0`, 1e21 and
+1.7976931348623157e308 written in full. `nan` is printed without a sign (Python's behaviour; glibc would print `-nan`
+for a NaN whose sign bit is set, such as `0.0 / 0.0` on x86). No `f64` arithmetic is involved.
+
+### `mt19937` — CPython's random numbers (`use mt19937`)
+
+| Function | Meaning |
+|---|---|
+| `struct Mt` | the generator (a 624-word state and an index; about 2.5 KiB) |
+| `mt_seed_u32(m: *Mt, seed: u32) -> u64` | `random.seed(seed)` for 0 ≤ seed < 2³²: `init_by_array` with the one-word key `[seed]` (CPython does this for every int, 0 included); returns 0 |
+| `mt_random(m: *Mt) -> f64` | `random.random()`: two 32-bit outputs, `(a >> 5) * 2^26 + (b >> 6)` over 2^53 |
+| `mt_uniform(m: *Mt, a: f64, b: f64) -> f64` | `random.uniform(a, b)` = `a + (b - a) * random()` |
+| `mt_next32(m: *Mt) -> u64` | the raw 32-bit output (`getrandbits(32)`) |
+
+`random.seed(42); random.random()` gives 0.6394267984578837 here too, and so do the next values, across the refill of
+the state at the 625th output. `lib/rand` (xorshift) is unchanged.
+
 ## Example
 
 ```

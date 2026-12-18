@@ -1,0 +1,101 @@
+@sys
+
+// mt19937 — the Mersenne Twister (Matsumoto and Nishimura, 1998) with CPython's seeding, so that a program that does
+// `random.seed(42)` in Python gets the same sequence from `mt_seed_u32(&m, 42)` here.
+// Required contracts: types, while, for (config.erkin: `contracts = [types, while, for]`).
+//
+// What is reproduced exactly (checked against CPython 3.12 in crates/uncle/tests/b4_libs.rs):
+//   - `random.seed(n)` for an integer 0 <= n < 2^32: init_by_array with the one-word key [n] (CPython's `seed`
+//     does this for every int, even 0); the first output of seed 42 is 0.6394267984578837.
+//   - `random.random()`: two 32-bit outputs a, b; (a >> 5) * 2^26 + (b >> 6), divided by 2^53 — a 53-bit double.
+//   - `random.uniform(a, b)`: a + (b - a) * random().
+// A seed of 2^32 or more needs a key of several words and is not supported here (`mt_seed_u32` takes a u32).
+// Not cryptographic, and not the same generator as `lib/rand` (xorshift), which is unchanged.
+//
+// `mt_twist` is private. `mt_next32` (the raw 32-bit output) is public.
+
+// The generator: 624 state words and the index of the next one.
+pub struct Mt {
+    idx: u64,
+    s: [u32; 624]
+}
+
+// Seeds like CPython's `random.seed(seed)` for a small non-negative integer.
+pub fn mt_seed_u32(m: *Mt, seed: u32) -> u64 {
+    // init_genrand(19650218)
+    let v: u64 = 19650218
+    m.s[0] = v as u32
+    for gi in 1..624 {
+        v = (1812433253 * (v ^ (v >> 30)) + gi) & 0xFFFFFFFF
+        m.s[gi] = v as u32
+    }
+    // init_by_array([seed]): the key has one word, so the key index is always 0 (`+ j` adds nothing).
+    let i: u64 = 1
+    for k1 in 0..624 {
+        let prev: u64 = m.s[i - 1] as u64
+        let cur: u64 = m.s[i] as u64
+        let nv: u64 = ((cur ^ ((prev ^ (prev >> 30)) * 1664525)) + (seed as u64)) & 0xFFFFFFFF
+        m.s[i] = nv as u32
+        i = i + 1
+        if i >= 624 {
+            m.s[0] = m.s[623]
+            i = 1
+        }
+    }
+    for k2 in 0..623 {
+        let prev2: u64 = m.s[i - 1] as u64
+        let cur2: u64 = m.s[i] as u64
+        let nv2: u64 = ((cur2 ^ ((prev2 ^ (prev2 >> 30)) * 1566083941)) - i) & 0xFFFFFFFF
+        m.s[i] = nv2 as u32
+        i = i + 1
+        if i >= 624 {
+            m.s[0] = m.s[623]
+            i = 1
+        }
+    }
+    m.s[0] = 0x80000000
+    m.idx = 624
+    return 0
+}
+
+fn mt_twist(a: u64, b: u64, c: u64) -> u32 {
+    let y: u64 = (a & 0x80000000) | (b & 0x7FFFFFFF)
+    let r: u64 = c ^ (y >> 1)
+    if (y & 1) == 1 {
+        r = r ^ 0x9908B0DF
+    }
+    return r as u32
+}
+
+// The next 32-bit output.
+pub fn mt_next32(m: *Mt) -> u64 {
+    if m.idx >= 624 {
+        for kk in 0..227 {
+            m.s[kk] = mt_twist(m.s[kk] as u64, m.s[kk + 1] as u64, m.s[kk + 397] as u64)
+        }
+        for kj in 227..623 {
+            m.s[kj] = mt_twist(m.s[kj] as u64, m.s[kj + 1] as u64, m.s[kj - 227] as u64)
+        }
+        m.s[623] = mt_twist(m.s[623] as u64, m.s[0] as u64, m.s[396] as u64)
+        m.idx = 0
+    }
+    let y: u64 = m.s[m.idx] as u64
+    m.idx = m.idx + 1
+    y = y ^ (y >> 11)
+    y = y ^ ((y << 7) & 0x9D2C5680)
+    y = y ^ ((y << 15) & 0xEFC60000)
+    y = y ^ (y >> 18)
+    return y & 0xFFFFFFFF
+}
+
+// `random.random()`: a double in [0, 1) with 53 random bits.
+pub fn mt_random(m: *Mt) -> f64 {
+    let a: u64 = mt_next32(m) >> 5
+    let b: u64 = mt_next32(m) >> 6
+    return ((a * 67108864 + b) as f64) / 9007199254740992.0
+}
+
+// `random.uniform(a, b)`: a + (b - a) * random().
+pub fn mt_uniform(m: *Mt, a: f64, b: f64) -> f64 {
+    return a + (b - a) * mt_random(m)
+}

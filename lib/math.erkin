@@ -1,0 +1,742 @@
+@sys
+
+// math — binary64 maths in pure Erkin: no libm, no x87, no external code.
+// Required contracts: types, while, for (config.erkin: `contracts = [types, while, for]`).
+//
+// The algorithms are the classic fdlibm ones (Sun Microsystems, 1993; the same family glibc's older routines and
+// most BSD libms are built on), written out in Erkin with the `f64` type. Every operation is one IEEE binary64
+// add/sub/mul/div/sqrt, so the results are bit-identical on `x86_64-linux-elf` and on `vm`.
+//
+// Accuracy (checked in crates/uncle/tests/b4_libs.rs against CPython/glibc: at most 1 ulp apart, asserted):
+//   sqrt                         correctly rounded (it is the hardware square root)
+//   f64_abs floor ceil trunc     exact
+//   fmod                         exact (the result of fmod is always exactly representable)
+//   sin cos tan                  < 1 ulp (fdlibm kernels; Cody-Waite argument reduction in three parts)
+//   atan atan2                   < 1 ulp
+//   exp log                      < 1 ulp
+//   tanh                         < 1 ulp (through an internal expm1 so there is no cancellation for small x)
+//   pow_int                      the exact result when every intermediate product is exact (powers of two, small
+//                                integers, x^2 = x * x); otherwise the error of repeated squaring, about
+//                                (log2 |n|) ulp. A negative `n` is 1 / x^|n|.
+//
+// Limits, documented rather than silent: `sin cos tan` return NaN for |x| >= 2^20 * pi/2 (about 1.65e6) and for
+// infinity and NaN. The reduction is exact up to there; beyond it a Payne-Hanek reduction would be needed and it
+// is not implemented, so the answer is a clear NaN instead of a wrong number. Domain errors give the C results:
+// `log(0) = -inf`, `log(x < 0) = NaN`, `sqrt(x < 0) = NaN`, `exp(710) = inf`, `exp(-746) = 0`.
+//
+// Private helpers start with `m_`; the constants are the fdlibm decimal strings (21 digits), which the compiler
+// rounds correctly.
+
+pub const PI = 3.141592653589793
+
+// The IEEE bits of `x`.
+pub fn f64_to_bits(x: f64) -> u64 {
+    let w: word = x
+    return w as u64
+}
+
+// The `f64` with the IEEE bits `w`: stored as a word, read back as a double.
+pub fn f64_from_bits(w: u64) -> f64 {
+    let t: [u64; 1]
+    t[0] = w
+    let p: *f64 = &t[0] as *f64
+    return p[0]
+}
+
+pub fn sqrt(x: f64) -> f64 {
+    return fsqrt(x)
+}
+
+pub fn f64_abs(x: f64) -> f64 {
+    return f64_from_bits(f64_to_bits(x) & 0x7FFFFFFFFFFFFFFF)
+}
+
+fn m_inf() -> f64 {
+    return 1.0 / 0.0
+}
+
+fn m_nan() -> f64 {
+    return 0.0 / 0.0
+}
+
+// 2^k for -1022 <= k <= 1023 (exact).
+fn m_pow2(k: i64) -> f64 {
+    return f64_from_bits(((k + 1023) as u64) << 52)
+}
+
+// a * 2^e for e >= 0 in steps, so no intermediate overflows before the result does.
+fn m_mul_pow2(a: f64, e: i64) -> f64 {
+    let r: f64 = a
+    let k: i64 = e
+    while k > 1000 {
+        r = r * m_pow2(1000)
+        k = k - 1000
+    }
+    return r * m_pow2(k)
+}
+
+// y * 2^k for the result range of `exp`: -1075 <= k <= 1024. Only the last multiplication rounds.
+fn m_scale(y: f64, k: i64) -> f64 {
+    if k == 1024 {
+        return y * 2.0 * m_pow2(1023)
+    }
+    if k >= -1021 {
+        return y * m_pow2(k)
+    }
+    return y * m_pow2(k + 1000) * m_pow2(-1000)
+}
+
+// The value rounded toward zero to an integer; -0.0 is kept for arguments in (-1, 0).
+pub fn trunc(x: f64) -> f64 {
+    if x != x {
+        return x
+    }
+    if f64_abs(x) >= 4503599627370496.0 {
+        return x
+    }
+    let t: f64 = itof(ftoi(x))
+    if t == 0.0 {
+        return f64_from_bits(f64_to_bits(x) & 0x8000000000000000)
+    }
+    return t
+}
+
+pub fn floor(x: f64) -> f64 {
+    let t: f64 = trunc(x)
+    if t > x {
+        return t - 1.0
+    }
+    return t
+}
+
+pub fn ceil(x: f64) -> f64 {
+    let t: f64 = trunc(x)
+    if t < x {
+        return t + 1.0
+    }
+    return t
+}
+
+// The unbiased binary exponent of a non-zero finite number (subnormals included).
+fn m_exponent(x: f64) -> i64 {
+    let e: i64 = ((f64_to_bits(x) >> 52) & 0x7FF) as i64
+    if e == 0 {
+        let s: f64 = x * 18014398509481984.0
+        return ((f64_to_bits(s) >> 52) & 0x7FF) as i64 - 1023 - 54
+    }
+    return e - 1023
+}
+
+// C `fmod`: x - n*y with n the integer part of x/y, exactly; the result has the sign of x.
+pub fn fmod(x: f64, y: f64) -> f64 {
+    if x != x || y != y {
+        return x + y
+    }
+    let ax: f64 = f64_abs(x)
+    let ay: f64 = f64_abs(y)
+    if ax == m_inf() || ay == 0.0 {
+        return m_nan()
+    }
+    if ay == m_inf() || ax < ay {
+        return x
+    }
+    let r: f64 = ax
+    let ey: i64 = m_exponent(ay)
+    while r >= ay {
+        let e: i64 = m_exponent(r) - ey
+        let t: f64 = m_mul_pow2(ay, e)
+        if t > r {
+            e = e - 1
+            t = m_mul_pow2(ay, e)
+        }
+        r = r - t
+    }
+    return f64_from_bits(f64_to_bits(r) | (f64_to_bits(x) & 0x8000000000000000))
+}
+
+// ------------------------------------------------------------------------------------------------ sin cos tan
+
+// sin on |x| <= pi/4 (y is the tail of x when x came from a reduction; iy = 0 when there is none).
+fn m_ksin(x: f64, y: f64, iy: u64) -> f64 {
+    if f64_abs(x) < 7.450580596923828e-9 {
+        return x
+    }
+    let z: f64 = x * x
+    let v: f64 = z * x
+    let r: f64 = -1.98412698298579493134e-04 + z * (2.75573137070700676789e-06 + z * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10))
+    r = 8.33333333332248946124e-03 + z * r
+    if iy == 0 {
+        return x + v * (-1.66666666666666324348e-01 + z * r)
+    }
+    return x - ((z * (0.5 * y - v * r) - y) - v * -1.66666666666666324348e-01)
+}
+
+// cos on |x| <= pi/4.
+fn m_kcos(x: f64, y: f64) -> f64 {
+    if f64_abs(x) < 7.450580596923828e-9 {
+        return 1.0
+    }
+    let z: f64 = x * x
+    let r: f64 = z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * (2.48015872894767294178e-05 + z * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11)))))
+    if f64_abs(x) < 0.3 {
+        return 1.0 - (0.5 * z - (z * r - x * y))
+    }
+    let qx: f64 = 0.28125
+    if f64_abs(x) <= 0.78125 {
+        // x/4 with the low word cleared (the high word minus 0x00200000).
+        let hi: u64 = (f64_to_bits(x) >> 32) & 0x7FFFFFFF
+        qx = f64_from_bits((hi - 0x00200000) << 32)
+    }
+    let hz: f64 = 0.5 * z - qx
+    let a: f64 = 1.0 - qx
+    return a - (hz - (z * r - x * y))
+}
+
+// tan on |x| <= pi/4 (iy = 1) or -1/tan (iy = -1, the odd quadrants).
+fn m_ktan(x0: f64, y0: f64, iy: i64) -> f64 {
+    let x: f64 = x0
+    let y: f64 = y0
+    let ax: f64 = f64_abs(x)
+    let neg: u64 = f64_to_bits(x) >> 63
+    if ax < 3.725290298461914e-9 {
+        if iy == 1 {
+            return x
+        }
+        return -1.0 / (x + y)
+    }
+    let big: u64 = 0
+    if ax >= 0.6744 {
+        big = 1
+        if neg == 1 {
+            x = -x
+            y = -y
+        }
+        let z0: f64 = 7.85398163397448278999e-01 - x
+        let w0: f64 = 3.06161699786838301793e-17 - y
+        x = z0 + w0
+        y = 0.0
+    }
+    let z: f64 = x * x
+    let w: f64 = z * z
+    let r: f64 = 1.33333333333201242699e-01 + w * (2.18694882948595424599e-02 + w * (3.59207910759131235356e-03 + w * (5.88041240820264096874e-04 + w * (7.81794442939557092300e-05 + w * -1.85586374855275456654e-05))))
+    let v: f64 = z * (5.39682539762260521377e-02 + w * (8.86323982359930005737e-03 + w * (1.45620945432529025516e-03 + w * (2.46463134818469906812e-04 + w * (7.14072491382608190305e-05 + w * 2.59073051863633712884e-05)))))
+    let s: f64 = z * x
+    r = y + z * (s * (r + v) + y)
+    r = r + 3.33333333333334091986e-01 * s
+    let t: f64 = x + r
+    if big == 1 {
+        let vv: f64 = iy as f64
+        let res: f64 = vv - 2.0 * (x - (t * t / (t + vv) - r))
+        if neg == 1 {
+            return -res
+        }
+        return res
+    }
+    if iy == 1 {
+        return t
+    }
+    // -1/(x+r) computed accurately: a split of t with the low word cleared.
+    let zz: f64 = f64_from_bits(f64_to_bits(t) & 0xFFFFFFFF00000000)
+    let vr: f64 = r - (zz - x)
+    let a: f64 = -1.0 / t
+    let tt: f64 = f64_from_bits(f64_to_bits(a) & 0xFFFFFFFF00000000)
+    let ss: f64 = 1.0 + tt * zz
+    return tt + a * (ss + tt * vr)
+}
+
+// Reduces x (|x| > pi/4, |x| < 2^20 * pi/2) to y[0] + y[1] in [-pi/4, pi/4]; returns n with x = n*pi/2 + y.
+// Cody-Waite in up to three parts of pi/2 (33 + 33 + 33 bits), the first round good to 85 bits, the
+// second to 118, the third to 151.
+fn m_rem_pio2(x: f64, y: *f64) -> i64 {
+    let ax: f64 = f64_abs(x)
+    let n: i64 = ftoi(ax * 6.36619772367581382433e-01 + 0.5)
+    let fnn: f64 = itof(n)
+    let r: f64 = ax - fnn * 1.57079632673412561417e+00
+    let w: f64 = fnn * 6.07710050650619224932e-11
+    let y0: f64 = r - w
+    let j: i64 = ((f64_to_bits(ax) >> 52) & 0x7FF) as i64
+    let i: i64 = j - (((f64_to_bits(y0) >> 52) & 0x7FF) as i64)
+    if i > 16 {
+        let t: f64 = r
+        w = fnn * 6.07710050630396597660e-11
+        r = t - w
+        w = fnn * 2.02226624879595063154e-21 - ((t - r) - w)
+        y0 = r - w
+        i = j - (((f64_to_bits(y0) >> 52) & 0x7FF) as i64)
+        if i > 49 {
+            let t2: f64 = r
+            w = fnn * 2.02226624871116645580e-21
+            r = t2 - w
+            w = fnn * 8.47842766036889956997e-32 - ((t2 - r) - w)
+            y0 = r - w
+        }
+    }
+    let y1: f64 = (r - y0) - w
+    if x < 0.0 {
+        y[0] = -y0
+        y[1] = -y1
+        return -n
+    }
+    y[0] = y0
+    y[1] = y1
+    return n
+}
+
+pub fn sin(x: f64) -> f64 {
+    let ax: f64 = f64_abs(x)
+    if ax <= 0.7853981633974483 {
+        return m_ksin(x, 0.0, 0)
+    }
+    if ax < 1647099.0 {
+        let y: [f64; 2]
+        let n: i64 = m_rem_pio2(x, &y[0])
+        let q: u64 = (n as u64) & 3
+        if q == 0 {
+            return m_ksin(y[0], y[1], 1)
+        }
+        if q == 1 {
+            return m_kcos(y[0], y[1])
+        }
+        if q == 2 {
+            return -m_ksin(y[0], y[1], 1)
+        }
+        return -m_kcos(y[0], y[1])
+    }
+    return m_nan()
+}
+
+pub fn cos(x: f64) -> f64 {
+    let ax: f64 = f64_abs(x)
+    if ax <= 0.7853981633974483 {
+        return m_kcos(x, 0.0)
+    }
+    if ax < 1647099.0 {
+        let y: [f64; 2]
+        let n: i64 = m_rem_pio2(x, &y[0])
+        let q: u64 = (n as u64) & 3
+        if q == 0 {
+            return m_kcos(y[0], y[1])
+        }
+        if q == 1 {
+            return -m_ksin(y[0], y[1], 1)
+        }
+        if q == 2 {
+            return -m_kcos(y[0], y[1])
+        }
+        return m_ksin(y[0], y[1], 1)
+    }
+    return m_nan()
+}
+
+pub fn tan(x: f64) -> f64 {
+    let ax: f64 = f64_abs(x)
+    if ax <= 0.7853981633974483 {
+        return m_ktan(x, 0.0, 1)
+    }
+    if ax < 1647099.0 {
+        let y: [f64; 2]
+        let n: i64 = m_rem_pio2(x, &y[0])
+        if ((n as u64) & 1) == 0 {
+            return m_ktan(y[0], y[1], 1)
+        }
+        return m_ktan(y[0], y[1], -1)
+    }
+    return m_nan()
+}
+
+// ------------------------------------------------------------------------------------------------ atan atan2
+
+pub fn atan(x0: f64) -> f64 {
+    if x0 != x0 {
+        return x0
+    }
+    let neg: u64 = f64_to_bits(x0) >> 63
+    let x: f64 = f64_abs(x0)
+    let id: i64 = -1
+    if x >= 7.378697629483821e19 {
+        // |x| >= 2^66: atan is pi/2 to the last bit.
+        if neg == 1 {
+            return -1.57079632679489655800e+00 - 6.12323399573676603587e-17
+        }
+        return 1.57079632679489655800e+00 + 6.12323399573676603587e-17
+    }
+    if x < 0.4375 {
+        if x < 7.450580596923828e-9 {
+            return x0
+        }
+    } else if x < 1.1875 {
+        if x < 0.6875 {
+            id = 0
+            x = (2.0 * x - 1.0) / (2.0 + x)
+        } else {
+            id = 1
+            x = (x - 1.0) / (x + 1.0)
+        }
+    } else if x < 2.4375 {
+        id = 2
+        x = (x - 1.5) / (1.0 + 1.5 * x)
+    } else {
+        id = 3
+        x = -1.0 / x
+    }
+    let z: f64 = x * x
+    let w: f64 = z * z
+    let s1: f64 = z * (3.33333333333329318027e-01 + w * (1.42857142725034663711e-01 + w * (9.09088713343650656196e-02 + w * (6.66107313738753120669e-02 + w * (4.97687799461593236017e-02 + w * 1.62858201153657823623e-02)))))
+    let s2: f64 = w * (-1.99999999998764832476e-01 + w * (-1.11111104054623557880e-01 + w * (-7.69187620504482999495e-02 + w * (-5.83357013379057348645e-02 + w * -3.65315727442169155270e-02))))
+    if id < 0 {
+        let r: f64 = x - x * (s1 + s2)
+        if neg == 1 {
+            return -r
+        }
+        return r
+    }
+    let hi: f64 = 0.0
+    let lo: f64 = 0.0
+    if id == 0 {
+        hi = 4.63647609000806093515e-01
+        lo = 2.26987774529616870924e-17
+    } else if id == 1 {
+        hi = 7.85398163397448278999e-01
+        lo = 3.06161699786838301793e-17
+    } else if id == 2 {
+        hi = 9.82793723247329054082e-01
+        lo = 1.39033110312309984516e-17
+    } else {
+        hi = 1.57079632679489655800e+00
+        lo = 6.12323399573676603587e-17
+    }
+    let r2: f64 = hi - ((x * (s1 + s2) - lo) - x)
+    if neg == 1 {
+        return -r2
+    }
+    return r2
+}
+
+pub fn atan2(y: f64, x: f64) -> f64 {
+    if x != x || y != y {
+        return x + y
+    }
+    let pi: f64 = 3.1415926535897931160e+00
+    let pi_lo: f64 = 1.2246467991473531772e-16
+    let sy: u64 = f64_to_bits(y) >> 63
+    let sx: u64 = f64_to_bits(x) >> 63
+    let m: u64 = sy | (sx << 1)
+    if x == 1.0 {
+        return atan(y)
+    }
+    if y == 0.0 {
+        if m == 0 || m == 1 {
+            return y
+        }
+        if m == 2 {
+            return pi
+        }
+        return -pi
+    }
+    if x == 0.0 {
+        if sy == 1 {
+            return -pi / 2.0
+        }
+        return pi / 2.0
+    }
+    let inf: f64 = m_inf()
+    if x == inf || x == -inf {
+        if y == inf || y == -inf {
+            if m == 0 {
+                return pi / 4.0
+            }
+            if m == 1 {
+                return -pi / 4.0
+            }
+            if m == 2 {
+                return 3.0 * pi / 4.0
+            }
+            return -3.0 * pi / 4.0
+        }
+        if m == 0 {
+            return 0.0
+        }
+        if m == 1 {
+            return -0.0
+        }
+        if m == 2 {
+            return pi
+        }
+        return -pi
+    }
+    if y == inf || y == -inf {
+        if sy == 1 {
+            return -pi / 2.0
+        }
+        return pi / 2.0
+    }
+    let k: i64 = m_exponent(y) - m_exponent(x)
+    let z: f64 = 0.0
+    if k > 60 {
+        z = pi / 2.0 + 0.5 * pi_lo
+        m = m & 1
+    } else if sx == 1 && k < -60 {
+        z = 0.0
+    } else {
+        z = atan(f64_abs(y / x))
+    }
+    if m == 0 {
+        return z
+    }
+    if m == 1 {
+        return -z
+    }
+    if m == 2 {
+        return pi - (z - pi_lo)
+    }
+    return (z - pi_lo) - pi
+}
+
+// ------------------------------------------------------------------------------------------------ exp log tanh
+
+pub fn exp(x0: f64) -> f64 {
+    if x0 != x0 {
+        return x0
+    }
+    if x0 > 7.09782712893383973096e+02 {
+        return m_inf()
+    }
+    if x0 < -7.45133219101941108420e+02 {
+        return 0.0
+    }
+    let x: f64 = x0
+    let ax: f64 = f64_abs(x)
+    let k: i64 = 0
+    let hi: f64 = x
+    let lo: f64 = 0.0
+    if ax > 0.34657359027997264 {
+        if ax < 1.0397207708399179 {
+            if x > 0.0 {
+                hi = x - 6.93147180369123816490e-01
+                lo = 1.90821492927058770002e-10
+                k = 1
+            } else {
+                hi = x + 6.93147180369123816490e-01
+                lo = -1.90821492927058770002e-10
+                k = -1
+            }
+        } else {
+            if x < 0.0 {
+                k = ftoi(1.44269504088896338700e+00 * x - 0.5)
+            } else {
+                k = ftoi(1.44269504088896338700e+00 * x + 0.5)
+            }
+            let t: f64 = itof(k)
+            hi = x - t * 6.93147180369123816490e-01
+            lo = t * 1.90821492927058770002e-10
+        }
+        x = hi - lo
+    } else if ax < 3.725290298461914e-9 {
+        return 1.0 + x
+    }
+    let t2: f64 = x * x
+    let c: f64 = x - t2 * (1.66666666666666019037e-01 + t2 * (-2.77777777770155933842e-03 + t2 * (6.61375632143793436117e-05 + t2 * (-1.65339022054652515390e-06 + t2 * 4.13813679705723846039e-08))))
+    let y: f64 = 1.0 - ((lo - (x * c) / (2.0 - c)) - hi)
+    if k == 0 {
+        return y
+    }
+    return m_scale(y, k)
+}
+
+// exp(x) - 1 without the cancellation near 0 (fdlibm expm1). Private: `tanh` is the user.
+fn m_expm1(x0: f64) -> f64 {
+    if x0 != x0 {
+        return x0
+    }
+    let x: f64 = x0
+    let ax: f64 = f64_abs(x)
+    if ax >= 38.816242111356935 {
+        if x > 7.09782712893383973096e+02 {
+            return m_inf()
+        }
+        if x < 0.0 {
+            return -1.0
+        }
+    }
+    let k: i64 = 0
+    let c: f64 = 0.0
+    if ax > 0.34657359027997264 {
+        let hi: f64 = 0.0
+        let lo: f64 = 0.0
+        if ax < 1.0397207708399179 {
+            if x > 0.0 {
+                hi = x - 6.93147180369123816490e-01
+                lo = 1.90821492927058770002e-10
+                k = 1
+            } else {
+                hi = x + 6.93147180369123816490e-01
+                lo = -1.90821492927058770002e-10
+                k = -1
+            }
+        } else {
+            if x < 0.0 {
+                k = ftoi(1.44269504088896338700e+00 * x - 0.5)
+            } else {
+                k = ftoi(1.44269504088896338700e+00 * x + 0.5)
+            }
+            let kt: f64 = itof(k)
+            hi = x - kt * 6.93147180369123816490e-01
+            lo = kt * 1.90821492927058770002e-10
+        }
+        x = hi - lo
+        c = (hi - x) - lo
+    } else if ax < 5.551115123125783e-17 {
+        return x
+    }
+    let hfx: f64 = 0.5 * x
+    let hxs: f64 = x * hfx
+    let r1: f64 = 1.0 + hxs * (-3.33333333333331316428e-02 + hxs * (1.58730158725481460165e-03 + hxs * (-7.93650757867487942473e-05 + hxs * (4.00821782732936239552e-06 + hxs * -2.01099218183624371326e-07))))
+    let t: f64 = 3.0 - r1 * hfx
+    let e: f64 = hxs * ((r1 - t) / (6.0 - x * t))
+    if k == 0 {
+        return x - (x * e - hxs)
+    }
+    e = x * (e - c) - c
+    e = e - hxs
+    if k == -1 {
+        return 0.5 * (x - e) - 0.5
+    }
+    if k == 1 {
+        if x < -0.25 {
+            return -2.0 * (e - (x + 0.5))
+        }
+        return 1.0 + 2.0 * (x - e)
+    }
+    if k <= -2 || k > 56 {
+        let y: f64 = 1.0 - (e - x)
+        if k == 1024 {
+            y = y * 2.0 * m_pow2(1023)
+        } else {
+            y = y * m_pow2(k)
+        }
+        return y - 1.0
+    }
+    if k < 20 {
+        let t1: f64 = 1.0 - m_pow2(-k)
+        let y1: f64 = t1 - (e - x)
+        return y1 * m_pow2(k)
+    }
+    let t3: f64 = m_pow2(-k)
+    let y3: f64 = x - (e + t3)
+    y3 = y3 + 1.0
+    return y3 * m_pow2(k)
+}
+
+pub fn tanh(x: f64) -> f64 {
+    if x != x {
+        return x
+    }
+    let ax: f64 = f64_abs(x)
+    let z: f64 = 1.0
+    if ax < 22.0 {
+        if ax < 2.7755575615628914e-17 {
+            return x * (1.0 + x)
+        }
+        if ax >= 1.0 {
+            let t: f64 = m_expm1(2.0 * ax)
+            z = 1.0 - 2.0 / (t + 2.0)
+        } else {
+            let t2: f64 = m_expm1(-2.0 * ax)
+            z = -t2 / (t2 + 2.0)
+        }
+    }
+    if x < 0.0 {
+        return -z
+    }
+    return z
+}
+
+pub fn log(x0: f64) -> f64 {
+    if x0 != x0 {
+        return x0
+    }
+    if x0 < 0.0 {
+        return m_nan()
+    }
+    if x0 == 0.0 {
+        return -m_inf()
+    }
+    if x0 == m_inf() {
+        return x0
+    }
+    let x: f64 = x0
+    let k: i64 = 0
+    let b: u64 = f64_to_bits(x)
+    let hx: u64 = b >> 32
+    if hx < 0x00100000 {
+        k = -54
+        x = x * 18014398509481984.0
+        b = f64_to_bits(x)
+        hx = b >> 32
+    }
+    k = k + (hx >> 20) as i64 - 1023
+    hx = hx & 0x000FFFFF
+    let i: u64 = (hx + 0x95F64) & 0x100000
+    let xn: f64 = f64_from_bits(((hx | (i ^ 0x3FF00000)) << 32) | (b & 0xFFFFFFFF))
+    k = k + (i >> 20) as i64
+    let f: f64 = xn - 1.0
+    let dk: f64 = itof(k)
+    if ((hx + 2) & 0x000FFFFF) < 3 {
+        // |f| < 2^-20: a short series.
+        if f == 0.0 {
+            if k == 0 {
+                return 0.0
+            }
+            return dk * 6.93147180369123816490e-01 + dk * 1.90821492927058770002e-10
+        }
+        let rr: f64 = f * f * (0.5 - 0.33333333333333333 * f)
+        if k == 0 {
+            return f - rr
+        }
+        return dk * 6.93147180369123816490e-01 - ((rr - dk * 1.90821492927058770002e-10) - f)
+    }
+    let s: f64 = f / (2.0 + f)
+    let z: f64 = s * s
+    let w: f64 = z * z
+    let i2: i64 = (hx as i64) - 0x6147A
+    let j: i64 = 0x6B851 - (hx as i64)
+    let t1: f64 = w * (3.999999999940941908e-01 + w * (2.222219843214978396e-01 + w * 1.531383769920937332e-01))
+    let t2: f64 = z * (6.666666666666735130e-01 + w * (2.857142874366239149e-01 + w * (1.818357216161805012e-01 + w * 1.479819860511658591e-01)))
+    let r: f64 = t2 + t1
+    if (i2 | j) > 0 {
+        let hfsq: f64 = 0.5 * f * f
+        if k == 0 {
+            return f - (hfsq - s * (hfsq + r))
+        }
+        return dk * 6.93147180369123816490e-01 - ((hfsq - (s * (hfsq + r) + dk * 1.90821492927058770002e-10)) - f)
+    }
+    if k == 0 {
+        return f - s * (f - r)
+    }
+    return dk * 6.93147180369123816490e-01 - ((s * (f - r) - dk * 1.90821492927058770002e-10) - f)
+}
+
+// ------------------------------------------------------------------------------------------------ pow_int
+
+// x^n by repeated squaring; a negative n is 1 / x^|n|. n = 0 is 1 for every x (also 0 and NaN, as in C).
+pub fn pow_int(x: f64, n: i64) -> f64 {
+    let m: u64 = n as u64
+    if n < 0 {
+        m = (0 - n) as u64
+    }
+    let r: f64 = 1.0
+    let b: f64 = x
+    while m > 0 {
+        if (m & 1) == 1 {
+            r = r * b
+        }
+        m = m >> 1
+        if m > 0 {
+            b = b * b
+        }
+    }
+    if n < 0 {
+        return 1.0 / r
+    }
+    return r
+}
